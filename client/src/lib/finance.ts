@@ -172,11 +172,23 @@ export interface FinanceView {
   todayLeft: number
   tomorrowCap: number
   projectedSpend: number | null
-  /** Money you can still spend through Sunday (or payday) at the safe daily pace, today's spending already deducted. */
+  /** Money you can still spend through Sunday (or payday) including unused daily budget rolled in. */
   weekLeft: number
   /** Safe pace for a whole week (7 × the daily limit). */
   weekPace: number
   daysLeftInWeek: number
+  /** Unused daily budget from earlier days in this week that rolled into weekLeft. */
+  rolledFromDaily: number
+  /** Deficit carried over from prior weeks or this week eating into next week's budget. */
+  priorDeficit: number
+  /** True when both daily & week were exceeded or prior-week overspend has not been recovered yet. */
+  inRecovery: boolean
+  /** Amount still needed to recover back to zero deficit. */
+  recoveryDeficit: number
+  /** Estimated days (at dailyLimit with ₹0 spend) until recovery. */
+  recoveryDays: number
+  /** Estimated date when recovery finishes, or null when not in recovery. */
+  recoveredOn: ISODate | null
   salary: { salary: number; rent: number; fixed: number; debt: number; pocket: number; savings: number }
   debt: {
     total: number
@@ -242,18 +254,17 @@ export function computeFinance(state: AppState, today: ISODate): FinanceView {
   const poolTotal = eff.pocket + topups
   const remaining = poolTotal - poolSpent - swept
 
+  const isDailyPocket = (e: Expense) =>
+    e.fundedBy === 'pool' && e.source !== 'grocery-checkout' && e.category !== 'Emergency' && e.category !== 'Groceries'
+
   // "Today's spend" ignores groceries (a tray of eggs lasts ten days: it comes out of the month's groceries
-  // money, and the lower pool is spread over the days left) and emergency/crisis outflows, which are
-  // planned/handled separately and would otherwise trip the daily alert.
-  const todaySpend = sum(
-    poolExp
-      .filter((e) => e.date === today && e.source !== 'grocery-checkout' && e.category !== 'Emergency' && e.category !== 'Groceries')
-      .map((e) => e.amount),
-  )
-  const daysLeft = Math.max(1, cycle.daysLeft)
-  const dailyLimit = pending ? 0 : Math.max(0, (remaining + todaySpend) / daysLeft)
+  // money) and emergency/crisis outflows, which are planned/handled separately.
+  const todaySpend = sum(poolExp.filter((e) => e.date === today && isDailyPocket(e)).map((e) => e.amount))
+  const baseDailyLimit = pending ? 0 : Math.max(0, eff.pocket / Math.max(1, cycle.totalDays))
+  const dailyLimit = baseDailyLimit
   const bufferLeft = eff.buckets.buffer - bufferUsed
   const protectedBuffer = Math.max(0, bufferLeft)
+  const daysLeft = Math.max(1, cycle.daysLeft)
   const tomorrowCap =
     daysLeft > 1 ? Math.max(0, (remaining - protectedBuffer) / (daysLeft - 1)) : Math.max(0, remaining)
 
@@ -263,8 +274,37 @@ export function computeFinance(state: AppState, today: ISODate): FinanceView {
   const shown = pending ? plan : alloc
   const floorNow = pending ? 0 : alloc.savings
   const pocketAfterDebt = allocate(f, shown.salary, 0).pocket
-  const weekEnd = addDays(weekStartOf(today), 6)
-  const daysLeftInWeek = diffDays(weekEnd < cycle.end ? weekEnd : cycle.end, today) + 1
+  const weekStart = weekStartOf(today)
+  const weekEnd = addDays(weekStart, 6)
+  const segStart = weekStart > cycle.start ? weekStart : cycle.start
+  const segEnd = weekEnd < cycle.end ? weekEnd : cycle.end
+  const daysInThisWeek = Math.max(1, diffDays(segEnd, segStart) + 1)
+  const daysLeftInWeek = diffDays(segEnd, today) + 1
+  const daysElapsedInWeek = Math.max(1, diffDays(today, segStart) + 1)
+
+  const daysBeforeWeek = Math.max(0, diffDays(segStart, cycle.start))
+  const spentBeforeWeek = sum(poolExp.filter((e) => isDailyPocket(e) && e.date < segStart).map((e) => e.amount))
+  const priorDeficit = pending ? 0 : Math.max(0, spentBeforeWeek - baseDailyLimit * daysBeforeWeek)
+
+  const spentInWeekBeforeToday = sum(
+    poolExp.filter((e) => isDailyPocket(e) && e.date >= segStart && e.date < today).map((e) => e.amount),
+  )
+  const spentInWeek = spentInWeekBeforeToday + todaySpend
+
+  // Unused daily budget from earlier days in the week automatically stays in weekLeft.
+  const rolledFromDaily = pending
+    ? 0
+    : Math.max(0, baseDailyLimit * (daysElapsedInWeek - 1) - spentInWeekBeforeToday)
+  const weekLeft = pending ? 0 : baseDailyLimit * daysInThisWeek - priorDeficit - spentInWeek
+
+  // If prior weeks ended negative, track how much of that deficit is still unrecovered day-by-day.
+  const netSavedThisWeek = baseDailyLimit * daysElapsedInWeek - spentInWeek
+  const unrecoveredPrior = pending ? 0 : Math.max(0, priorDeficit - Math.max(0, netSavedThisWeek))
+  const recoveryDeficit = pending ? 0 : Math.max(0, -weekLeft, unrecoveredPrior)
+  const inRecovery = !pending && recoveryDeficit > 0.5
+  const recoveryDays = inRecovery ? Math.ceil(recoveryDeficit / Math.max(1, baseDailyLimit)) : 0
+  const recoveredOn = inRecovery ? addDays(today, recoveryDays) : null
+
   const withdrawals = sum(savingsExp.map((e) => e.amount))
 
   return {
@@ -292,9 +332,15 @@ export function computeFinance(state: AppState, today: ISODate): FinanceView {
     todayLeft: dailyLimit - todaySpend,
     tomorrowCap,
     projectedSpend,
-    weekLeft: pending ? 0 : dailyLimit * daysLeftInWeek - todaySpend,
+    weekLeft,
     weekPace: dailyLimit * 7,
     daysLeftInWeek,
+    rolledFromDaily,
+    priorDeficit,
+    inRecovery,
+    recoveryDeficit,
+    recoveryDays,
+    recoveredOn,
     salary: {
       salary: shown.salary, rent: shown.rent, fixed: shown.fixed, debt: shown.debt, pocket: shown.pocket,
       savings: shown.savings,

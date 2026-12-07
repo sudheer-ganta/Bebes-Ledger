@@ -7,6 +7,7 @@ import { WalletPage } from './pages/Wallet'
 import { Groceries } from './pages/Groceries'
 import { Todo } from './pages/Todo'
 import { Body } from './pages/Body'
+import { Quests } from './pages/Quests'
 import { CalendarPage } from './pages/Calendar'
 import { Journal } from './pages/Journal'
 import { Crisis } from './pages/Crisis'
@@ -24,6 +25,7 @@ function Router() {
       {route === 'food' && <Groceries />}
       {route === 'todo' && <Todo />}
       {route === 'body' && <Body />}
+      {route === 'quests' && <Quests />}
       {route === 'calendar' && <CalendarPage />}
       {route === 'journal' && <Journal />}
       {route === 'crisis' && <Crisis initial={param} />}

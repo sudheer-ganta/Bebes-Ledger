@@ -40,7 +40,7 @@ export function MoneyStrip() {
   const a = fv.alloc
 
   const todayTone: Tone | undefined = p ? undefined : over ? 'danger' : fv.todayLeft < fv.dailyLimit * 0.25 ? 'warn' : 'ok'
-  const weekTone: Tone | undefined = p ? undefined : fv.weekLeft < 0 ? 'danger' : undefined
+  const weekTone: Tone | undefined = p ? undefined : (fv.weekLeft < 0 || fv.inRecovery) ? 'danger' : undefined
   const poolTone: Tone | undefined = p ? undefined : poolRatio(fv) < 0.2 ? 'danger' : poolRatio(fv) < 0.4 ? 'warn' : undefined
   const saved = fv.savings.floorNow + fv.savings.swept - fv.savings.withdrawals - fv.topups
 
@@ -63,7 +63,15 @@ export function MoneyStrip() {
           label="Left this week"
           tone={weekTone}
           value={p ? '₹0' : fv.weekLeft < 0 ? `−${fmt(-fv.weekLeft)}` : fmt(fv.weekLeft)}
-          sub={p ? 'Nothing to budget until payday' : `≈ ${fmt(fv.weekPace)} a week pace · ${fv.daysLeftInWeek} day${fv.daysLeftInWeek === 1 ? '' : 's'} to go`}
+          sub={
+            p
+              ? 'Nothing to budget until payday'
+              : fv.inRecovery
+                ? `Still not recovered · ${fmt(fv.recoveryDeficit)} from next week (~${fv.recoveryDays}d)`
+                : fv.rolledFromDaily >= 1
+                  ? `+${fmt(fv.rolledFromDaily)} rolled from unused days · ${fv.daysLeftInWeek}d left`
+                  : `≈ ${fmt(fv.weekPace)} a week pace · ${fv.daysLeftInWeek} day${fv.daysLeftInWeek === 1 ? '' : 's'} to go`
+          }
         />
         <Tile
           label="Pocket pool left"

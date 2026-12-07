@@ -179,6 +179,7 @@ const ConfigSchema = new Schema(
     salaries: { type: Schema.Types.Mixed, default: {} }, // { [cycleStart]: { amount, receivedOn } }
     paid: { type: Schema.Types.Mixed, default: {} },
     dismissedAuto: { type: Schema.Types.Mixed, default: {} },
+    sideQuests: { type: Schema.Types.Mixed, default: {} },
   },
   opts,
 )

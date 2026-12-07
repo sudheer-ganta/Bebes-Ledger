@@ -382,6 +382,62 @@ export const setWaterTotal = (date: ISODate, ml: number): Mut =>
 
 export const clearWater = (date: ISODate): Mut => patchDay(date, (d) => ({ ...d, water: [] }))
 
+// ---------- side quests (30-quest challenge) ----------
+
+export const toggleSideQuest = (questId: string, today: ISODate, note?: string, cost?: number): Mut => (s) => {
+  const prev = s.sideQuests?.[questId]
+  const nextDone = !prev?.done
+  return touch({
+    ...s,
+    sideQuests: {
+      ...(s.sideQuests ?? {}),
+      [questId]: {
+        ...prev,
+        done: nextDone,
+        doneOn: nextDone ? today : undefined,
+        ...(note !== undefined ? { note } : {}),
+        ...(cost !== undefined ? { cost } : {}),
+      },
+    },
+  })
+}
+
+export const saveSideQuestNote = (questId: string, note: string, cost?: number): Mut => (s) => {
+  const prev = s.sideQuests?.[questId] ?? { done: false }
+  return touch({
+    ...s,
+    sideQuests: {
+      ...(s.sideQuests ?? {}),
+      [questId]: {
+        ...prev,
+        note,
+        ...(cost !== undefined ? { cost } : {}),
+      },
+    },
+  })
+}
+
+/** Increment the 30-day 5 AM wake-up streak (quest #11), max once per date. */
+export const log5amWake = (today: ISODate): Mut => (s) => {
+  const prev = s.sideQuests?.sq11 ?? { done: false, streakDays: 0 }
+  if (prev.lastStreakOn === today) return s
+  const nextStreak = Math.min(30, (prev.streakDays ?? 0) + 1)
+  const completed = prev.done || nextStreak >= 30
+  return touch({
+    ...s,
+    sideQuests: {
+      ...(s.sideQuests ?? {}),
+      sq11: {
+        ...prev,
+        streakDays: nextStreak,
+        lastStreakOn: today,
+        done: completed,
+        doneOn: completed ? prev.doneOn ?? today : undefined,
+      },
+    },
+  })
+}
+
 /** Zero the manual steps and untick the habits that grant step credit (the gym walk). */
 export const clearSteps = (date: ISODate, creditHabitIds: string[]): Mut =>
   patchDay(date, (d) => {

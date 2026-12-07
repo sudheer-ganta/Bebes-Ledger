@@ -51,7 +51,7 @@ export const SnapshotZ = z
     expenses: z.array(ExpenseZ), topups: z.array(TopupZ), sweeps: z.array(SweepZ),
     debtPayments: z.array(DebtZ), tasks: z.array(TaskZ), meals: z.array(MealZ),
     checkouts: z.array(CheckoutZ), crisisEvents: z.array(CrisisZ),
-    salaries: loose.optional(), paid: loose, dismissedAuto: loose, pantry: loose, outOfStock: loose, checked: loose, priceOverrides: loose,
+    salaries: loose.optional(), paid: loose, dismissedAuto: loose, sideQuests: loose.optional(), pantry: loose, outOfStock: loose, checked: loose, priceOverrides: loose,
     workouts: dated(loose), dayLogs: dated(loose), journal: dated(loose),
   })
   .passthrough()
@@ -67,7 +67,7 @@ export const LISTS = {
 
 const CONFIG_KEYS = [
   'version', 'updatedAt', 'startedOn', 'profile', 'finance', 'targets', 'settings', 'habits', 'survival', 'gymPlan',
-  'pantry', 'outOfStock', 'checked', 'priceOverrides', 'salaries', 'paid', 'dismissedAuto',
+  'pantry', 'outOfStock', 'checked', 'priceOverrides', 'salaries', 'paid', 'dismissedAuto', 'sideQuests',
 ] as const
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -95,6 +95,7 @@ export async function saveSnapshot(s: Snapshot): Promise<void> {
   const config: Doc = { key: 'me' }
   for (const k of CONFIG_KEYS) config[k] = snap[k]
   config.salaries = snap.salaries ?? {}
+  config.sideQuests = snap.sideQuests ?? {}
   await Config.replaceOne({ key: 'me' }, config, { upsert: true })
 
   for (const [name, Model] of Object.entries(LISTS)) {
@@ -119,6 +120,7 @@ export async function loadSnapshot(): Promise<Doc | null> {
   const state: Doc = {}
   for (const k of CONFIG_KEYS) state[k] = cfg[k]
   state.salaries = cfg.salaries ?? {}
+  state.sideQuests = cfg.sideQuests ?? {}
 
   for (const [name, Model] of Object.entries(LISTS)) {
     const rows = await (Model as AnyModel).find().lean<Doc[]>()

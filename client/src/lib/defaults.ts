@@ -273,6 +273,7 @@ export function makeDefaultState(): AppState {
     workouts: {},
     dayLogs: {},
     journal: {},
+    sideQuests: {},
     survival: { active: false },
     crisisEvents: [],
   }

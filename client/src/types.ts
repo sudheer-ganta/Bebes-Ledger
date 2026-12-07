@@ -185,6 +185,16 @@ export interface QuickPreset {
   category: ExpenseCategory
 }
 
+export interface SideQuestProgress {
+  done: boolean
+  doneOn?: ISODate
+  note?: string
+  cost?: number
+  /** Used by #11 (Wake up at 5 AM for 30 days) */
+  streakDays?: number
+  lastStreakOn?: ISODate
+}
+
 // ---------- Editable baseline configuration ----------
 
 export interface Profile {
@@ -266,6 +276,8 @@ export interface AppState {
   dayLogs: Record<ISODate, DayLog>
   // reflection
   journal: Record<ISODate, JournalEntry>
+  // side quests (30-quest challenge)
+  sideQuests?: Record<string, SideQuestProgress>
   // crisis
   survival: { active: boolean; since?: ISODate }
   crisisEvents: CrisisEvent[]

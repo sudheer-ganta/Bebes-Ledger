@@ -4,6 +4,7 @@ import { addDays, fmtDate, toISO } from '../../../client/src/lib/date'
 import { dayStats, getDayLog, splitKeyFor } from '../../../client/src/lib/day'
 import { DAY_FOCUS, DEFAULT_GYM_PLAN } from '../../../client/src/lib/defaults'
 import { hydrate } from '../../../client/src/lib/hydrate'
+import { pickRecommendedQuest, questStats } from '../../../client/src/lib/quests'
 import { fmt, litres, num } from '../../../client/src/lib/util'
 import { brokeStatus, moneyToday, openTasks, runCommand, userName } from './commands'
 
@@ -107,33 +108,33 @@ const MEAL_SLOT_CONFIG: Record<
 
 const MEAL_NUDGES: Record<MealReminderSlot, string[]> = {
   breakfast: [
-    'Bitch, what did you eat for breakfast? 🍳 It is 11 AM and my breakfast ledger is tragic and empty.',
-    '11 AM check-in, darling — bitch, what u ate for breakfast? Don’t tell me you’re running on air and audacity.',
-    'Breakfast police here 🚨 What did you eat this morning? Pick an option below or type what you had!',
+    '🍳 11 AM — Bitch, what did you eat for breakfast?',
+    '🍳 Morning check-in — bitch, what u ate for breakfast? Don’t run on an empty stomach.',
+    '🚨 Breakfast check! What did you eat this morning?',
   ],
   lunch: [
-    'Bitch, what did you eat for lunch? 🍛 1 PM and zero lunch logged—feed those muscles!',
-    'It is 1 PM, bébé. What was lunch? Tap below or type what you ate!',
-    'Lunch check-in 🍽️ Bitch, what u ate? Pick below so I can tally your protein.',
+    '🍛 1 PM — Bitch, what did you eat for lunch?',
+    '🍽️ Lunchtime check-in — what did you have for lunch today?',
+    '🍛 1 PM already! Bitch, what u ate for lunch? Feed those muscles.',
   ],
   snack: [
-    '4 PM snack check 🥜 Bitch, what did you eat? Grab eggs, peanuts, milk or fruit—don’t crash before gym.',
-    'Afternoon slump alert ⚡ What are we snacking on at 4 PM? Tap below or reply!',
-    'Bitch, it’s 4 PM — what’s the evening snack? Don’t skip calories on a muscle-gain plan!',
+    '🥜 4 PM — Bitch, what are you snacking on?',
+    '⚡ 4 PM check-in — grab a quick snack before gym! What did you eat?',
+    '🥜 Afternoon snack check — bitch, what u ate at 4 PM?',
   ],
   dinner: [
-    '9 PM dinner check 🍲 Bitch, what did you eat for dinner? Finish your protein before bed!',
-    'It’s 9 PM, darling — what did you have for dinner? Pick below or type it out.',
-    'Dinner roll call 🌙 Bitch, what u ate tonight? Log it so your daily scorecard is accurate.',
+    '🍲 9 PM — Bitch, what did you eat for dinner?',
+    '🌙 9 PM check-in — what’s for dinner tonight?',
+    '🍲 Dinner roll call — bitch, what u ate tonight?',
   ],
 }
 
 const WATER_NUDGES = [
-  'Take a sip right now, darling 💧',
-  'Hydration checkup — go drink a glass of water 💧',
-  'Pause and take a few sips of water 💧',
-  'Your muscles are begging for water — chug a glass 💧',
-  'Hourly water check! Drink up so we hit 2 L today 💧',
+  '💧 Hydration check — take a quick sip right now!',
+  '💧 Time for some water — drink a glass!',
+  '💧 Quick pause: go take a few sips of water.',
+  '💧 Hourly water check — keep it moving toward 2 L!',
+  '💧 Drink up! Your muscles need that water.',
 ]
 
 function pickByHour(arr: string[], now: Date, salt = 0): string {
@@ -186,50 +187,58 @@ function buildMorning(s: AppState, now: Date): ReminderMessage {
   const key = splitKeyFor(s, today)
   const focus = DAY_FOCUS[key]
   const plan = s.gymPlan?.[key] ?? DEFAULT_GYM_PLAN[key] ?? []
-  const open = openTasks(s, m.fv, now)
+  const open = openTasks(s, m.fv, now).filter((t) => !t.id.startsWith('auto:nudge:'))
 
-  const lines = [`🌅 Good morning, ${name} — ${dateStr}`]
+  const lines = [`🌅 Good morning, ${name}! (${dateStr})`, '']
 
   if (m.fv.pending) {
     if (now.getDate() === s.finance.paydayDay) {
-      lines.push(`💸 Payday today! Send "salary ${s.finance.salary}" once it lands so I can allocate your month.`)
+      lines.push(`💸 Today is payday — reply "salary ${s.finance.salary}" once it hits your account.`)
     } else {
       lines.push(brokeStatus(s, today))
     }
   } else {
     lines.push(
-      `💰 Today's limit: ${fmt(Math.max(0, m.left))}${m.week !== null ? ` · ${fmt(Math.max(0, m.week))} left this week` : ''}.`,
+      `💸 Budget: ${fmt(Math.max(0, m.left))} safe today · ${m.fv.weekLeft < 0 ? `−${fmt(-m.fv.weekLeft)} week` : `${fmt(m.fv.weekLeft)} left this week`}.`,
     )
+    if (m.fv.inRecovery) {
+      lines.push(`🔴 Still not recovered: ${fmt(m.fv.recoveryDeficit)} from next week (~${m.fv.recoveryDays}d to recover).`)
+    }
   }
 
   lines.push('')
   if (key === 'sun') {
-    lines.push(`🏋️ Gym today: ${focus} (rest, stretch & weekly review)`)
+    lines.push(`🏋️ Today's Gym: ${focus} (rest & stretch)`)
   } else {
-    lines.push(`🏋️ Gym today: ${focus}`)
-    for (const ex of plan.slice(0, 5)) {
-      lines.push(`• ${ex.name} (${ex.sets}×${ex.reps})`)
-    }
+    lines.push(`🏋️ Today's Gym — ${focus}:`)
+    lines.push(plan.slice(0, 5).map((ex) => `${ex.name} (${ex.sets}×${ex.reps})`).join(' · '))
   }
 
   lines.push('')
-  lines.push(`✅ Today's targets:`)
-  lines.push(`• 💧 Water: ${litres(st.waterTarget)} (hourly sip checks start at 8 AM)`)
-  lines.push(`• 🚶 Steps: ${num(st.stepTarget)} (60-min gym walk = ${num(s.targets.walkCredit)})`)
-  lines.push(`• 🥩 Protein: ${s.targets.proteinG}g (breakfast 11 AM · lunch 1 PM · snack 4 PM · dinner 9 PM)`)
-  lines.push(`• 🛏️ Sleep: In bed by 11 PM`)
+  lines.push(`🎯 Daily Goals:`)
+  lines.push(`• Water: ${litres(st.waterTarget)}`)
+  lines.push(`• Steps: ${num(st.stepTarget)} (gym walk counts as ${num(s.targets.walkCredit)})`)
+  lines.push(`• Protein: ${s.targets.proteinG}g`)
+  lines.push(`• Sleep: In bed by 11 PM`)
 
   if (open.length) {
     lines.push('')
-    lines.push(`📌 To-do / due:`)
+    lines.push(`📌 To-do today:`)
     for (const t of open.slice(0, 4)) {
       lines.push(`• ${t.title}${t.due ? ` (${fmtDate(t.due)})` : ''}`)
     }
-    if (open.length > 4) lines.push(`• …and ${open.length - 4} more ("tasks" to view all)`)
+    if (open.length > 4) lines.push(`• …and ${open.length - 4} more`)
+  }
+
+  const isWeekend = now.getDay() === 0 || now.getDay() === 6
+  const recQuest = pickRecommendedQuest(s, today, isWeekend)
+  if (recQuest) {
+    lines.push('')
+    lines.push(`🧭 Today's Side Quest: #${recQuest.quest.number} ${recQuest.quest.title} (${recQuest.budget.reason})`)
   }
 
   lines.push('')
-  lines.push(`Start with 1 glass of water — tap below or reply "glass"!`)
+  lines.push(`Start with a glass of water 💧`)
   return {
     text: lines.join('\n'),
     interactive: {
@@ -252,21 +261,18 @@ function buildWater(s: AppState, now: Date, ignoreCondition = false): ReminderMe
   const glassMl = Math.max(100, s.targets.glassMl || 250)
   const glassesLeft = Math.max(1, Math.ceil(leftMl / glassMl))
   const hour = now.getHours()
+  const timeLabel = hour === 12 ? '12 PM' : hour > 12 ? `${hour - 12} PM` : `${hour} AM`
   const expectedMl = Math.round(st.waterTarget * Math.min(1, Math.max(0.07, (hour - 7) / 14)))
   const behind = expectedMl - st.waterMl
-  const paceNote =
+  const statusLine =
     leftMl === 0
-      ? `Target already hit (${litres(st.waterMl)} / ${litres(st.waterTarget)}) ✅`
-      : behind > 250
-        ? `You're ~${litres(behind)} behind pace for ${hour > 12 ? `${hour - 12} PM` : `${hour} AM`}.`
-        : `${litres(leftMl)} left (~${glassesLeft} glass${glassesLeft === 1 ? '' : 'es'}).`
+      ? `You've already hit ${litres(st.waterTarget)} today ✅`
+      : behind > 300
+        ? `At ${litres(st.waterMl)} / ${litres(st.waterTarget)} — a bit behind for ${timeLabel} (~${glassesLeft} glass${glassesLeft === 1 ? '' : 'es'} left).`
+        : `At ${litres(st.waterMl)} / ${litres(st.waterTarget)} — ${litres(leftMl)} to go (~${glassesLeft} glass${glassesLeft === 1 ? '' : 'es'}).`
 
   return {
-    text: [
-      `${pickByHour(WATER_NUDGES, now)}`,
-      `💧 ${litres(st.waterMl)} / ${litres(st.waterTarget)} — ${paceNote}`,
-      `Tap a button below or reply "glass" / "water 500".`,
-    ].join('\n'),
+    text: `${pickByHour(WATER_NUDGES, now)}\n${statusLine}`,
     interactive: {
       kind: 'buttons',
       buttons: [
@@ -308,8 +314,9 @@ function buildMeal(s: AppState, now: Date, slot: MealReminderSlot, ignoreConditi
   return {
     text: [
       line,
-      `🥩 Protein so far: ${st.proteinG}g / ${s.targets.proteinG}g (${proteinLeft}g left).`,
-      `Pick from the menu below or just type what you ate (e.g. "ate 3 eggs p18").`,
+      `Protein today: ${st.proteinG}g / ${s.targets.proteinG}g (${proteinLeft}g left).`,
+      ``,
+      `Pick from the menu below or just reply with what you had.`,
     ].join('\n'),
     interactive: {
       kind: 'list',
@@ -327,38 +334,41 @@ function buildEvening(s: AppState, now: Date, ignoreCondition = false): Reminder
   const log = getDayLog(s, today)
   const m = moneyToday(s, today)
   const key = splitKeyFor(s, today)
-  const open = openTasks(s, m.fv, now)
+  const open = openTasks(s, m.fv, now).filter((t) => !t.id.startsWith('auto:nudge:'))
 
   const pending: string[] = []
   if (st.waterMl < st.waterTarget) {
-    pending.push(`💧 Water: ${litres(st.waterMl)} / ${litres(st.waterTarget)} (${litres(st.waterTarget - st.waterMl)} left)`)
+    pending.push(`Water: ${litres(st.waterTarget - st.waterMl)} left (at ${litres(st.waterMl)} / ${litres(st.waterTarget)})`)
   }
   if (st.steps < st.stepTarget) {
-    pending.push(`🚶 Steps: ${num(st.steps)} / ${num(st.stepTarget)} (${num(st.stepTarget - st.steps)} left${!log.habits?.walk ? ' — tap Walk Done if you walked' : ''})`)
+    pending.push(`Steps: ${num(st.stepTarget - st.steps)} more to hit ${num(st.stepTarget)}`)
   }
   if (key !== 'sun' && !log.habits?.gym) {
-    pending.push(`🏋️ Gym (${DAY_FOCUS[key]}) not ticked yet`)
+    pending.push(`Gym: ${DAY_FOCUS[key]} session not ticked yet`)
   }
   if (st.proteinG < s.targets.proteinG) {
-    pending.push(`🥩 Protein: ${st.proteinG}g / ${s.targets.proteinG}g (${s.targets.proteinG - st.proteinG}g short)`)
+    pending.push(`Protein: ${s.targets.proteinG - st.proteinG}g more to reach ${s.targets.proteinG}g`)
   }
   const uncheckedHabits = s.habits.filter((h) => h.id !== 'walk' && h.id !== 'gym' && !log.habits?.[h.id])
   if (uncheckedHabits.length) {
-    pending.push(`✅ Habits open: ${uncheckedHabits.map((h) => h.label).join(', ')}`)
+    pending.push(`Habits left: ${uncheckedHabits.map((h) => h.label).join(', ')}`)
   }
-  const dueOrHigh = open.filter((t) => (t.due && t.due <= today) || t.priority === 'high')
+  const dueOrHigh = open.filter(
+    (t) => !t.id.startsWith('auto:nudge:') && ((t.due && t.due <= today) || t.priority === 'high'),
+  )
   if (dueOrHigh.length) {
-    pending.push(`📌 Tasks due: ${dueOrHigh.slice(0, 3).map((t) => t.title).join('; ')}`)
+    pending.push(`Tasks due: ${dueOrHigh.slice(0, 3).map((t) => t.title).join(', ')}`)
   }
 
   if (!ignoreCondition && pending.length === 0) return null
 
   return {
     text: [
-      `🎭 8 PM check-in, ${name}`,
+      `🌆 8 PM check-in, ${name}`,
+      '',
       pending.length
-        ? `Still open before tonight:\n${pending.map((p) => `• ${p}`).join('\n')}`
-        : `Everything is ticked off for today—bravo, darling!`,
+        ? `Still left before tonight:\n${pending.map((p) => `• ${p}`).join('\n')}`
+        : `Everything is done for today — nice work! 🎉`,
     ].join('\n'),
     interactive: {
       kind: 'buttons',
@@ -379,7 +389,7 @@ function buildNight(s: AppState, now: Date): ReminderMessage {
   const m = moneyToday(s, today)
   const st = dayStats(s, today)
   const log = getDayLog(s, today)
-  const open = openTasks(s, m.fv, now)
+  const open = openTasks(s, m.fv, now).filter((t) => !t.id.startsWith('auto:nudge:'))
 
   const moneyOk = m.fv.pending ? m.spent === 0 : m.left >= 0
   const waterOk = st.waterMl >= st.waterTarget
@@ -389,18 +399,20 @@ function buildNight(s: AppState, now: Date): ReminderMessage {
 
   const verdict =
     score === 4
-      ? `4/4 — A flawless day, ${name}. I shall tell no one, lest it go to your head.`
+      ? `4/4 goals hit today, ${name} — crushed it! 🔥`
       : score === 3
-        ? `3/4 — Respectable, ${name}. Nearly legendary.`
+        ? `Solid day, ${name} — 3 out of 4 goals hit.`
         : score >= 1
-          ? `${score}/4 — Room for theatrical improvement tomorrow, ${name}.`
-          : `0/4 — A catastrophe in four acts. Sleep it off and reset at 7 AM.`
+          ? `${score}/4 goals hit today, ${name} — let's push harder tomorrow.`
+          : `Tough day, ${name} (0/4) — get some sleep and reset fresh at 7 AM.`
 
   const moneyLine = m.fv.pending
-    ? `💸 Money: ${fmt(m.spent)} spent today (waiting for salary on ${fmtDate(m.fv.cycle.nextPayday)})`
-    : m.left < 0
-      ? `💸 Money: ${fmt(m.spent)} spent (${fmt(-m.left)} over ${fmt(m.fv.dailyLimit)} limit) · ${fmt(Math.max(0, m.fv.remaining))} pool left`
-      : `💸 Money: ${fmt(m.spent)} spent (${fmt(m.left)} under ${fmt(m.fv.dailyLimit)} limit) · ${fmt(Math.max(0, m.fv.remaining))} pool left`
+    ? `💸 Spending: ${fmt(m.spent)} today (payday on ${fmtDate(m.fv.cycle.nextPayday)})`
+    : m.fv.inRecovery
+      ? `🔴 Spending: ${fmt(m.spent)} today · Still not recovered: ${fmt(m.fv.recoveryDeficit)} from next week (~${m.fv.recoveryDays}d)`
+      : m.left < 0
+        ? `💸 Spending: ${fmt(m.spent)} (${fmt(-m.left)} over ${fmt(m.fv.dailyLimit)} limit · ${fmt(Math.max(0, m.fv.weekLeft))} left this week)`
+        : `💸 Spending: ${fmt(m.spent)} (${fmt(m.left)} under ${fmt(m.fv.dailyLimit)} limit · ${fmt(Math.max(0, m.fv.weekLeft))} left this week)`
 
   const doneHabits = s.habits.filter((h) => log.habits?.[h.id])
   const missedHabits = s.habits.filter((h) => !log.habits?.[h.id])
@@ -408,6 +420,9 @@ function buildNight(s: AppState, now: Date): ReminderMessage {
   const tomorrowKey: DayKey = splitKeyFor(s, tomorrow)
   const tomorrowFocus = DAY_FOCUS[tomorrowKey]
   const tomorrowDateStr = fmtDate(tomorrow, { weekday: 'short', day: 'numeric', month: 'short' })
+
+  const qStats = questStats(s, today)
+  const doneToday = Object.values(s.sideQuests ?? {}).filter((q) => q.done && q.doneOn === today).length
 
   const lines = [
     `🌙 Daily Summary — ${dateStr}`,
@@ -418,17 +433,18 @@ function buildNight(s: AppState, now: Date): ReminderMessage {
     `🚶 Steps: ${num(st.steps)} / ${num(st.stepTarget)} ${stepsOk ? '✅' : `(${num(st.stepTarget - st.steps)} short)`}`,
     `🥩 Protein: ${st.proteinG}g / ${s.targets.proteinG}g ${proteinOk ? '✅' : `(${s.targets.proteinG - st.proteinG}g short)`}`,
     `🍽️ Meals logged: ${st.mealsLogged}`,
-    `✅ Habits: ${doneHabits.length}/${s.habits.length}${missedHabits.length ? ` (missed: ${missedHabits.map((h) => h.label).join(', ')})` : ' — all done!'}`,
+    `✅ Habits: ${doneHabits.length}/${s.habits.length}${missedHabits.length && missedHabits.length <= 3 ? ` (missed: ${missedHabits.map((h) => h.label).join(', ')})` : missedHabits.length ? '' : ' — all done!'}`,
+    `🧭 Side Quests: ${qStats.doneCount}/${qStats.total} done${doneToday ? ` (+${doneToday} today!)` : ''}`,
   ]
 
   if (open.length) {
     lines.push('')
-    lines.push(`📌 Carried to tomorrow (${open.length}):`)
+    lines.push(`📌 Carried to tomorrow:`)
     for (const t of open.slice(0, 4)) lines.push(`• ${t.title}`)
   }
 
   lines.push('')
-  lines.push(`☀️ Tomorrow (${tomorrowDateStr}): ${tomorrowFocus}. Sleep well, darling! 🛌`)
+  lines.push(`☀️ Tomorrow (${tomorrowDateStr}): ${tomorrowFocus}. Good night! 🛌`)
   return { text: lines.join('\n') }
 }
 

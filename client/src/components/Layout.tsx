@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import {
-  CalendarDays, Cloud, CloudOff, Dumbbell, LayoutDashboard, LifeBuoy, ListChecks, NotebookPen, Plus, RefreshCw,
-  Settings as SettingsIcon, ShoppingBasket, Wallet,
+  CalendarDays, Cloud, CloudOff, Compass, Dumbbell, LayoutDashboard, LifeBuoy, ListChecks, NotebookPen, Plus,
+  RefreshCw, Settings as SettingsIcon, ShoppingBasket, Wallet,
 } from 'lucide-react'
 import { useApp } from '../lib/store'
 import { useReminders } from '../lib/reminders'
@@ -17,6 +17,7 @@ const NAV: Array<{ id: Route; label: string; short: string; icon: ReactNode }> =
   { id: 'food', label: 'Food & groceries', short: 'Food', icon: <ShoppingBasket size={17} /> },
   { id: 'todo', label: 'Tasks', short: 'Tasks', icon: <ListChecks size={17} /> },
   { id: 'body', label: 'Body & water', short: 'Body', icon: <Dumbbell size={17} /> },
+  { id: 'quests', label: 'Side quests', short: 'Quests', icon: <Compass size={17} /> },
   { id: 'calendar', label: 'Calendar', short: 'Calendar', icon: <CalendarDays size={17} /> },
   { id: 'journal', label: 'Journal', short: 'Journal', icon: <NotebookPen size={17} /> },
 ]
@@ -135,6 +136,7 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
             <span className={cn('tnum rounded-md border px-2 py-1 text-xs font-semibold', fv.pending ? toneBg.neutral : overspent ? toneBg.danger : toneBg.ok)}>
               {fv.pending ? (fv.waitingFirst ? `Salary in ${fv.cycle.daysToPayday}d` : 'Enter salary') : `${fmt(fv.todayLeft)} left`}
             </span>
+            <button onClick={() => navigate('quests')} aria-label="Side Quests" className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><Compass size={18} /></button>
             <button onClick={() => navigate('calendar')} aria-label="Calendar" className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><CalendarDays size={18} /></button>
             <button onClick={() => navigate('journal')} aria-label="Journal" className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><NotebookPen size={18} /></button>
             <button onClick={() => navigate('settings')} aria-label="Settings" className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><SettingsIcon size={18} /></button>
@@ -142,13 +144,51 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 pb-28 pt-6 lg:px-10 lg:pb-28 lg:pt-10">
+        {/* ---------- pinned top Daily & Week budget bar ---------- */}
+        <div className={cn(
+          'sticky top-[53px] z-20 border-b px-4 py-2 backdrop-blur lg:top-0 lg:px-10',
+          fv.inRecovery ? 'border-rose-200 bg-rose-50/95 text-rose-900' : 'border-line bg-canvas/95',
+        )}>
+          <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => navigate('wallet')}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 text-left"
+            >
+              <span className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold tnum',
+                fv.pending ? toneBg.neutral : overspent ? toneBg.danger : toneBg.ok,
+              )}>
+                Daily: {fv.pending ? '₹0' : overspent ? `−${fmt(-fv.todayLeft)} over` : `${fmt(fv.todayLeft)} left`}
+                {!fv.pending && <span className="font-normal opacity-75">/ {fmt(fv.dailyLimit)}</span>}
+              </span>
+
+              <span className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold tnum',
+                fv.pending ? toneBg.neutral : (fv.weekLeft < 0 || fv.inRecovery) ? toneBg.danger : toneBg.ok,
+              )}>
+                Week: {fv.pending ? '₹0' : fv.weekLeft < 0 ? `−${fmt(-fv.weekLeft)} over` : `${fmt(fv.weekLeft)} left`}
+                {!fv.pending && fv.rolledFromDaily >= 1 && !fv.inRecovery && (
+                  <span className="font-normal opacity-80">(+{fmt(fv.rolledFromDaily)} from unused days)</span>
+                )}
+              </span>
+
+              {fv.inRecovery && (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-300 bg-rose-600 px-2 py-0.5 font-semibold text-white tnum">
+                  Still not recovered: {fmt(fv.recoveryDeficit)} from next week (~{fv.recoveryDays}d{fv.recoveredOn ? `, by ${fmtDate(fv.recoveredOn)}` : ''})
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 pb-28 pt-6 lg:px-10 lg:pb-28 lg:pt-8">
           {children}
         </main>
 
         {/* ---------- mobile bottom tab bar ---------- */}
         <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-white/10 bg-slate-900/95 backdrop-blur lg:hidden" aria-label="Main">
-          {NAV.filter((n) => n.id !== 'journal' && n.id !== 'calendar').map((n) => (
+          {NAV.filter((n) => n.id !== 'journal' && n.id !== 'calendar' && n.id !== 'quests').map((n) => (
             <button
               key={n.id}
               onClick={() => navigate(n.id)}

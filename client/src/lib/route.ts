@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-export type Route = 'today' | 'wallet' | 'food' | 'todo' | 'body' | 'calendar' | 'journal' | 'crisis' | 'settings'
-export const ROUTES: Route[] = ['today', 'wallet', 'food', 'todo', 'body', 'calendar', 'journal', 'crisis', 'settings']
+export type Route = 'today' | 'wallet' | 'food' | 'todo' | 'body' | 'quests' | 'calendar' | 'journal' | 'crisis' | 'settings'
+export const ROUTES: Route[] = ['today', 'wallet', 'food', 'todo', 'body', 'quests', 'calendar', 'journal', 'crisis', 'settings']
 
 export interface RouteInfo {
   route: Route

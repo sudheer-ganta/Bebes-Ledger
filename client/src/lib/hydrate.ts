@@ -15,6 +15,7 @@ export function hydrate(raw: Partial<AppState> | null): AppState {
     targets: { ...d.targets, ...raw.targets },
     settings: { ...d.settings, ...raw.settings },
     gymPlan: { ...d.gymPlan, ...raw.gymPlan },
+    sideQuests: { ...(d.sideQuests ?? {}), ...(raw.sideQuests ?? {}) },
     survival: { ...d.survival, ...raw.survival },
   }
 }

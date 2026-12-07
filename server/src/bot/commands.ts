@@ -9,6 +9,7 @@ import { deriveAutoTasks } from '../../../client/src/lib/smart'
 import { fmt, litres, num } from '../../../client/src/lib/util'
 import { answer, classify, CONFIDENT, INTENTS, train } from './brain'
 import { CRISIS_MEALS, DAY_FOCUS, DAY_KEYS, DEFAULT_GYM_PLAN, GROCERY_WEEKS } from '../../../client/src/lib/defaults'
+import { evaluateQuestBudget, pickRecommendedQuest, questStats, SIDE_QUESTS } from '../../../client/src/lib/quests'
 import { estimateProtein, isRequest, mealTitle, nearly, normalise, parseAmount, parseStepsFix, parseWaterFix, POLITE, UNITS, unknownFoods } from './parse'
 
 export interface BotResult {
@@ -48,6 +49,7 @@ export const HELP = [
   '• ate 3 eggs p20 — Record your protein intake',
   '• task buy soap tomorrow  (or: task pay rent !) — An obligation',
   '• done soap  ·  tasks — Vanquish your to-dos',
+  '• quests  ·  quest done 9  ·  5am — Your 30 budget-paced Side Quests',
   '• savings — Behold your burgeoning untouchable vault',
   '• salary 25160  ·  debt 2000 — Royal allocations',
   '• undo — Erase a tragic fiscal misstep',
@@ -123,7 +125,7 @@ export function isAdvice(input: string): boolean {
 /** Asks for something made up for you, an explanation, or pushback on the last answer. */
 export function isOpenEnded(input: string): boolean {
   const t = input.toLowerCase().replace(/\s+/g, ' ').trim()
-  if (/^(teach|intents|unknowns|help|menu|tasks|today|week|month|gym|meals|groceries|savings)\b/.test(t) && t.split(' ').length <= 2) return false
+  if (/^(teach|intents|unknowns|help|menu|tasks|today|week|month|gym|meals|groceries|savings|quests?)\b/.test(t) && t.split(' ').length <= 2) return false
   return /\b(give me|suggest\w*|recommend\w*|routine|schedule|recipe|recipes|ideas?|tips?|plan (my|for|a|the)|make (me )?(a|an|my)|create|design|how (to|do i|can i|should i|do you)|explain|why|motivat\w*|inspire|teach me|tell me (about|how|why|something|a)|what (should|can|could|do) (i|we) (eat|cook|make|do|have|buy)|what to (eat|cook|make|do)|i said|i meant|i asked|not what i|that'?s (wrong|not)|thats (wrong|not)|you('re| are) wrong|wrong answer|not that|no,? i (said|meant|asked|want)|instead|again but|try again|other options?|something else|anything else|more options?)\b/.test(t)
 }
 
@@ -426,6 +428,9 @@ function summary(s: AppState, now: Date): string {
     const left = fv.todayLeft
     const weekendPot = Math.max(0, fv.lifestyle.left)
     lines.push(left < 0 ? moiraScoldOverspend(name, -left) : moiraPraiseThrift(name, left, fv.dailyLimit, weekendPot))
+    if (fv.inRecovery) {
+      lines.push(`🔴 Still not recovered: ${fmt(fv.recoveryDeficit)} from next week (~${fv.recoveryDays}d to recover)`)
+    }
     lines.push(`💰 Pool: ${fmt(fv.remaining)} (${fv.cycle.daysLeft}d left)`)
   }
 
@@ -899,6 +904,54 @@ function handle(state: AppState, input: string, now: Date): BotResult {
       `• Emergency Stash: ${fmt(fv.buffer.left)}`,
       '',
       `"One does not pilfer from the vault, ${name}. It is our fortress against penury!"`
+    ].join('\n'))
+  }
+
+  // ---- 30 Side Quests: "quests", "quest done 9", "5am" ----
+  const qDoneMatch = lower.match(/^(?:quest\s+done|done\s+quest|finish(?:ed)?\s+quest|side\s*quest\s+done)\s+#?(\d{1,2})\b/) ??
+    lower.match(/^(?:side\s*quest|quest)\s+#?(\d{1,2})\s+(?:done|completed|complete)\b/)
+  if (qDoneMatch) {
+    const numId = Number(qDoneMatch[1])
+    const q = SIDE_QUESTS.find((x) => x.number === numId)
+    if (!q) return noChange(`Side quests are numbered 1 to 30, ${name}.`)
+    if (state.sideQuests?.[q.id]?.done) {
+      return noChange(`🧭 Side Quest #${q.number} ("${q.title}") is already marked done, ${name}!`)
+    }
+    const next = A.toggleSideQuest(q.id, today)(state)
+    const st = questStats(next, today)
+    return done(next, `🧭 Quest #${q.number} done: "${q.title}"!\nProgress: ${st.doneCount} / ${st.total} (${st.leftCount} left).`)
+  }
+
+  if (/^(?:5\s*am|woke(?:\s+up)?\s+(?:at\s+)?5(?:\s*am)?)\b/.test(lower)) {
+    const prev = state.sideQuests?.sq11
+    if (prev?.lastStreakOn === today) {
+      return noChange(`🌅 Your 5 AM wake-up for today is already logged (${prev.streakDays ?? 0}/30 days), ${name}.`)
+    }
+    const next = A.log5amWake(today)(state)
+    const streak = next.sideQuests?.sq11?.streakDays ?? 1
+    return done(
+      next,
+      `🌅 Logged 5 AM wake-up! Quest #11 streak: ${streak} / 30 days.${streak >= 30 ? ' 🎉 30-day challenge complete!' : ''}`,
+    )
+  }
+
+  if (['quests', 'quest', 'sidequests', 'sidequest'].includes(cmd) || /^(?:side\s*quests?|my quests)\b/.test(lower)) {
+    const st = questStats(state, today)
+    const isWeekend = now.getDay() === 0 || now.getDay() === 6
+    const rec = pickRecommendedQuest(state, today, isWeekend)
+    const ready = SIDE_QUESTS.filter((q) => !state.sideQuests?.[q.id]?.done)
+      .map((q) => ({ q, b: evaluateQuestBudget(q, st.fv) }))
+      .filter((x) => x.b.fitsNow)
+      .slice(0, 5)
+    return noChange([
+      `🧭 30 Side Quests — ${st.doneCount} / ${st.total} done`,
+      st.fv.pending
+        ? `💸 Waiting for salary — sticking to ₹0 quests for now (${st.freeRemaining} free left).`
+        : `💸 Outing budget right now: ${fmt(st.availableBudget)} (${st.affordableCount} quests fit your budget).`,
+      ...(rec ? ['', `⭐ Best next quest: #${rec.quest.number} ${rec.quest.title} (${rec.budget.reason})`, `💡 ${rec.quest.tip}`] : ['🎉 All 30 side quests complete!']),
+      ...(ready.length ? ['', 'Ready right now:', ...ready.map(({ q, b }) => `• #${q.number} ${q.title} (${b.reason})`)] : []),
+      '',
+      'Send "quest done 9" when you finish one, or "5am" for #11.',
     ].join('\n'))
   }
 

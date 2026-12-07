@@ -12,7 +12,13 @@ export function buildAlerts(_s: AppState, fv: FinanceView): Alert[] {
   if (fv.pending) return out // no salary allocated yet: no pool, so nothing to warn about
   const bufferTarget = fv.buffer.target
 
-  if (fv.todaySpend > fv.dailyLimit && fv.todaySpend > 0) {
+  if (fv.inRecovery) {
+    out.push({
+      id: 'week-recovery',
+      level: 'danger',
+      message: `Both daily & week budgets exceeded — ${fmt(fv.recoveryDeficit)} pulled from next week's budget. Still not recovered (~${fv.recoveryDays} day${fv.recoveryDays === 1 ? '' : 's'}${fv.recoveredOn ? `, back to normal ${fmtDate(fv.recoveredOn)}` : ''}).`,
+    })
+  } else if (fv.todaySpend > fv.dailyLimit && fv.todaySpend > 0) {
     const tail =
       fv.tomorrowCap > 0
         ? `keep tomorrow under ${fmt(fv.tomorrowCap)} to protect your ${fmt(bufferTarget)} pool savings`
