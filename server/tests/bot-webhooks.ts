@@ -66,6 +66,14 @@ results.push(['telegram wrong secret → 401', await post('/telegram', tgBody(55
 results.push(['telegram right secret, your chat → 200', await post('/telegram', tgBody(555, '@today', 2), { 'x-telegram-bot-api-secret-token': 'tg-secret' })]); await wait(300)
 await post('/telegram', tgBody(999, '@spent 500 x', 3), { 'x-telegram-bot-api-secret-token': 'tg-secret' }); await wait(300)
 
+// 7b) WhatsApp interactive button + list selections
+const waInteractive = (from: string, interactive: Record<string, unknown>, id: string) =>
+  JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ id, from, type: 'interactive', interactive }] } }] }] })
+b = waInteractive('919876543210', { type: 'button_reply', button_reply: { id: 'water:250', title: '+250 ml Glass' } }, 'wamid.btn1')
+results.push(['whatsapp interactive button → 200', await post('/whatsapp', b, { 'x-hub-signature-256': sign(b) })]); await wait(300)
+b = waInteractive('919876543210', { type: 'list_reply', list_reply: { id: 'meal:breakfast:eggs3', title: '3 boiled eggs' } }, 'wamid.list1')
+results.push(['whatsapp interactive list → 200', await post('/whatsapp', b, { 'x-hub-signature-256': sign(b) })]); await wait(300)
+
 // 8) empty database
 stored = null
 b = waBody('919876543210', '@today', 'wamid.5')
@@ -73,9 +81,9 @@ await post('/whatsapp', b, { 'x-hub-signature-256': sign(b) }); await wait(300)
 
 for (const [k, v] of results) console.log(String(v).padEnd(14), '←', k)
 console.log('\nreplies sent:'); sent.forEach((s) => console.log('  ', s))
-console.log('\nsaves:', saves, '(expected 2: one expense + one water)')
+console.log('\nsaves:', saves, '(expected 4: expense + water + button water + list meal)')
 const typed = sent.findIndex((x) => x.startsWith('WA typing'))
 const typedFirst = typed > -1 && typed < sent.findIndex((x) => x.startsWith('WA→'))
 console.log(typedFirst ? 'ok   typing indicator sent before the first WhatsApp reply' : 'FAIL typing indicator not sent before the reply')
 server.close()
-if (!typedFirst) process.exit(1)
+if (!typedFirst || saves !== 4) process.exit(1)

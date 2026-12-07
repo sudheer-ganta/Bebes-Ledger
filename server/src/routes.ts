@@ -1,12 +1,17 @@
 import { Router, type NextFunction, type Request, type Response } from 'express'
 import mongoose from 'mongoose'
-import { env } from './env.js'
+import type { AppState } from '../../client/src/types'
+import { hydrate } from '../../client/src/lib/hydrate'
+import { bots, env } from './env.js'
 import {
-  Config, CrisisEvent, DayLog, DebtPayment, Expense, GroceryCheckout, Journal, MealLog, PoolTopup, Sweep, Task,
-  WorkoutLog, type AnyModel,
+  BotMemory, Config, CrisisEvent, DayLog, DebtPayment, Expense, GroceryCheckout, Journal, MealLog, PoolTopup,
+  Sweep, Task, WorkoutLog, type AnyModel,
 } from './models.js'
 import { loadSnapshot, saveSnapshot, SnapshotZ, touchConfig } from './state.js'
-import { botDiagnostics } from './bot/webhooks.js'
+import { botDiagnostics, sendBroadcast } from './bot/webhooks.js'
+import {
+  buildReminderMessage, parseReminderKind, runRemindersTick, type ReminderKind, type ReminderState,
+} from './bot/reminders.js'
 
 export const api = Router()
 
@@ -30,6 +35,50 @@ api.use((req, res, next) => {
 api.get('/bot-status', (_req, res) => {
   res.json(botDiagnostics)
 })
+
+export async function triggerReminders(forceKind?: ReminderKind) {
+  return runRemindersTick(
+    {
+      load: loadSnapshot,
+      loadReminderState: async () => {
+        const doc = await BotMemory.findOne({ key: 'reminders' }).lean<{ reminders?: ReminderState }>()
+        return doc?.reminders ?? null
+      },
+      saveReminderState: async (reminders) => {
+        await BotMemory.updateOne({ key: 'reminders' }, { $set: { reminders } }, { upsert: true })
+      },
+      send: (msg) => sendBroadcast(bots, msg),
+    },
+    forceKind,
+  )
+}
+
+api.get('/reminders/preview', wrap(async (req, res) => {
+  const raw = await loadSnapshot()
+  if (!raw) return res.status(404).json({ error: 'No data on the server yet' })
+  const state = hydrate(raw as Partial<AppState>)
+  const now = new Date()
+  const rawKind = typeof req.query.kind === 'string' ? req.query.kind : undefined
+  if (rawKind) {
+    const kind = parseReminderKind(rawKind, now)
+    if (!kind) return res.status(400).json({ error: `Unknown reminder kind: ${rawKind}` })
+    return res.json({ kind, message: buildReminderMessage(kind, state, now, true) })
+  }
+  const kinds: ReminderKind[] = ['morning', `water:${String(now.getHours()).padStart(2, '0')}`, 'meal:breakfast', 'meal:lunch', 'meal:snack', 'meal:dinner', 'evening', 'night']
+  const previews = Object.fromEntries(kinds.map((k) => [k, buildReminderMessage(k, state, now, true)]))
+  res.json({ previews })
+}))
+
+api.post('/reminders/tick', wrap(async (req, res) => {
+  const rawKind = typeof req.query.kind === 'string'
+    ? req.query.kind
+    : typeof (req.body as { kind?: unknown })?.kind === 'string'
+      ? String((req.body as { kind?: string }).kind)
+      : undefined
+  const forceKind = rawKind ? parseReminderKind(rawKind) : undefined
+  if (rawKind && !forceKind) return res.status(400).json({ error: `Unknown reminder kind: ${rawKind}` })
+  res.json(await triggerReminders(forceKind ?? undefined))
+}))
 
 // ---------- whole-state sync used by the web app ----------
 api.get('/bootstrap', wrap(async (_req, res) => {

@@ -1,0 +1,34 @@
+name: Daily Reminders
+
+on:
+  schedule:
+    # IST = UTC + 5:30
+    # 07:00 AM to 10:00 PM IST hourly (covers 7 AM plan, hourly water, 11 AM / 1 PM / 4 PM / 9 PM meals, 8 PM check-in)
+    - cron: '30 1-16 * * *'
+    # 11:30 PM IST (nightly summary)
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 'Optional reminder kind (morning, water, breakfast, lunch, snack, dinner, evening, night)'
+        required: false
+        default: ''
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.APP_URL != '' && secrets.API_KEY != '' }}
+    steps:
+      - name: Trigger reminder tick
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          API_KEY: ${{ secrets.API_KEY }}
+          KIND: ${{ github.event.inputs.kind }}
+        run: |
+          url="${APP_URL%/}/api/reminders/tick"
+          if [ -n "$KIND" ]; then
+            url="${url}?kind=${KIND}"
+          fi
+          curl -fsSL -X POST "$url" \
+            -H "x-api-key: $API_KEY" \
+            --retry 3 --retry-delay 15 --max-time 60

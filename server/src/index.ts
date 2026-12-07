@@ -11,7 +11,7 @@ import { botRouter, makeSenders } from './bot/webhooks.js'
 import type { BotMemory as BotMemoryState } from './bot/commands.js'
 import { BotMemory } from './models.js'
 import { makeMoiraAi } from './bot/moira-ai.js'
-import { api } from './routes.js'
+import { api, triggerReminders } from './routes.js'
 
 const app = express()
 app.disable('x-powered-by')
@@ -89,6 +89,24 @@ async function connect() {
     try {
       await mongoose.connect(env.mongoUri, { serverSelectionTimeoutMS: 4000 })
       console.log('MongoDB connected')
+      if (bots.whatsapp || bots.telegram) {
+        // Check once a minute while the server is running; dedup in BotMemory prevents repeats.
+        let ticking = false
+        const runTick = () => {
+          if (ticking) return
+          ticking = true
+          void triggerReminders()
+            .then((r) => {
+              if (r.sent.length) console.log('Reminders sent:', r.sent.map((s) => s.kind).join(', '))
+            })
+            .catch((e) => console.error('Reminder tick error:', e instanceof Error ? e.message : e))
+            .finally(() => {
+              ticking = false
+            })
+        }
+        runTick()
+        setInterval(runTick, 60_000)
+      }
       return
     } catch (e) {
       console.error(`MongoDB not reachable (${(e as Error).message.split('\n')[0]}) — retrying in 10 s`)

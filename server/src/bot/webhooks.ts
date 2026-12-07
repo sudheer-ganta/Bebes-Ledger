@@ -5,6 +5,7 @@ import { hydrate } from '../../../client/src/lib/hydrate'
 import { toISO } from '../../../client/src/lib/date'
 import type { MoiraAi } from './moira-ai'
 import { emptyMemory, runCommand, type BotMemory } from './commands'
+import { applyInteractiveSelection, type InteractiveSpec, type ReminderMessage } from './reminders'
 
 export interface BotConfig {
   whatsapp?: { token: string; phoneId: string; verifyToken: string; appSecret: string; allowed: string[]; apiVersion: string }
@@ -103,6 +104,30 @@ export function handleText(text: string, deps: BotDeps): Promise<string> {
       } catch (e) {
         console.error('bot: save failed', e)
         return 'I understood that but could not save it. Please try again.'
+      }
+    }
+    return result.reply
+  })
+}
+
+export function handleAction(actionId: string, deps: BotDeps): Promise<string> {
+  return serial(async () => {
+    let raw: Record<string, unknown> | null
+    try {
+      raw = await deps.load()
+    } catch {
+      return 'The database is not reachable right now. Try again in a minute.'
+    }
+    if (!raw) return 'No data on the server yet. Open Life OS once, go to Settings → Data & sync and connect it, then try again.'
+    const now = deps.now?.() ?? new Date()
+    const state = hydrate(raw as Partial<AppState>)
+    const result = applyInteractiveSelection(actionId, state, now)
+    if (result.changed) {
+      try {
+        await deps.save(result.state)
+      } catch (e) {
+        console.error('bot: save failed', e)
+        return 'I got that tap but could not save it. Please try again.'
       }
     }
     return result.reply
@@ -274,7 +299,13 @@ export function botRouter(cfg: BotConfig, deps: BotDeps): Router {
       res.sendStatus(200) // answer fast; Meta retries if we are slow
       const messages =
         (req.body?.entry ?? []).flatMap((e: any) => (e.changes ?? []).flatMap((c: any) => c.value?.messages ?? [])) as Array<{
-          id: string; from: string; type: string; text?: { body: string }; audio?: { id: string; mime_type?: string }; image?: { id: string; mime_type?: string; caption?: string }
+          id: string
+          from: string
+          type: string
+          text?: { body: string }
+          audio?: { id: string; mime_type?: string }
+          image?: { id: string; mime_type?: string; caption?: string }
+          interactive?: { type?: string; button_reply?: { id: string; title?: string }; list_reply?: { id: string; title?: string } }
         }>
       botDiagnostics.lastIncoming = {
         at: new Date().toISOString(),
@@ -290,6 +321,17 @@ export function botRouter(cfg: BotConfig, deps: BotDeps): Router {
         let work: Promise<void>
         if (m.type === 'text' && m.text?.body) {
           work = replyLikeAPerson(m.text.body, deps, () => deps.typingWhatsApp?.(m.id), send)
+        } else if (m.type === 'interactive') {
+          const actionId = m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id
+          if (actionId) {
+            work = (async () => {
+              await deps.typingWhatsApp?.(m.id)?.catch(() => undefined)
+              const reply = await handleAction(actionId, deps)
+              await send(reply)
+            })()
+          } else {
+            work = send('I did not catch that selection—just type what you want to log!')
+          }
         } else if (m.type === 'audio' && m.audio?.id) {
           if (!deps.geminiKey) {
             work = send(`Darling, I received your voice note, but my ear trumpets are indisposed! To enable voice transcription, add GEMINI_API_KEY to your Render environment variables. Send text for now!`)
@@ -347,6 +389,25 @@ export function botRouter(cfg: BotConfig, deps: BotDeps): Router {
       const ok = given.length === tg.secret.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(tg.secret))
       if (!ok) return res.sendStatus(401)
       res.sendStatus(200)
+      const cb = req.body?.callback_query as
+        | { id: string; data?: string; message?: { chat: { id: number } } }
+        | undefined
+      if (cb?.message?.chat?.id != null && cb.data) {
+        const chatId = String(cb.message.chat.id)
+        if (!remember(`tg:cb:${cb.id}`)) return
+        if (!tg.allowed.includes(chatId)) return
+        const work = (async () => {
+          await fetch(`https://api.telegram.org/bot${tg.token}/answerCallbackQuery`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ callback_query_id: cb.id }),
+          }).catch(() => undefined)
+          const reply = await handleAction(cb.data!, deps)
+          await deps.sendTelegram(chatId, reply)
+        })()
+        work.catch((e) => console.error('telegram callback error', e))
+        return
+      }
       const msg = req.body?.message as { message_id: number; chat: { id: number }; text?: string } | undefined
       if (!msg) return
       const chatId = String(msg.chat.id)
@@ -364,6 +425,123 @@ export function botRouter(cfg: BotConfig, deps: BotDeps): Router {
 }
 
 // ---------- real network senders ----------
+
+function whatsAppBody(to: string, text: string, interactive?: InteractiveSpec): Record<string, unknown> {
+  if (!interactive) {
+    return { messaging_product: 'whatsapp', to, type: 'text', text: { body: text.slice(0, 4000) } }
+  }
+  if (interactive.kind === 'buttons') {
+    return {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: { text: text.slice(0, 1024) },
+        action: {
+          buttons: interactive.buttons.slice(0, 3).map((b) => ({
+            type: 'reply',
+            reply: { id: b.id, title: b.title.slice(0, 20) },
+          })),
+        },
+      },
+    }
+  }
+  return {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      body: { text: text.slice(0, 1024) },
+      action: {
+        button: interactive.buttonLabel.slice(0, 20),
+        sections: [
+          {
+            title: interactive.sectionTitle.slice(0, 24),
+            rows: interactive.rows.slice(0, 10).map((r) => ({
+              id: r.id,
+              title: r.title.slice(0, 24),
+              ...(r.description ? { description: r.description.slice(0, 72) } : {}),
+            })),
+          },
+        ],
+      },
+    },
+  }
+}
+
+function telegramBody(chatId: string, text: string, interactive?: InteractiveSpec): Record<string, unknown> {
+  const payload: Record<string, unknown> = { chat_id: chatId, text: text.slice(0, 4000) }
+  if (!interactive) return payload
+  if (interactive.kind === 'buttons') {
+    payload.reply_markup = {
+      inline_keyboard: [interactive.buttons.map((b) => ({ text: b.title, callback_data: b.id }))],
+    }
+  } else {
+    payload.reply_markup = {
+      inline_keyboard: interactive.rows.map((r) => [
+        {
+          text: r.description ? `${r.title} (${r.description.split(' · ')[0]})` : r.title,
+          callback_data: r.id,
+        },
+      ]),
+    }
+  }
+  return payload
+}
+
+async function deliverWhatsApp(
+  wa: NonNullable<BotConfig['whatsapp']>,
+  to: string,
+  text: string,
+  interactive?: InteractiveSpec,
+): Promise<{ channel: string; ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`https://graph.facebook.com/${wa.apiVersion}/${wa.phoneId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${wa.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(whatsAppBody(to, text, interactive)),
+    })
+    const body = await res.text()
+    botDiagnostics.lastOutgoing = { at: new Date().toISOString(), to, status: res.status, ok: res.ok, response: body.slice(0, 500) }
+    if (!res.ok) {
+      console.error('WhatsApp send failed', res.status, body.slice(0, 300))
+      return { channel: `whatsapp:${to}`, ok: false, error: `${res.status}: ${body.slice(0, 300)}` }
+    }
+    return { channel: `whatsapp:${to}`, ok: true }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    botDiagnostics.lastOutgoing = { at: new Date().toISOString(), to, error: msg }
+    console.error('WhatsApp fetch error', err)
+    return { channel: `whatsapp:${to}`, ok: false, error: msg }
+  }
+}
+
+async function deliverTelegram(
+  tg: NonNullable<BotConfig['telegram']>,
+  chatId: string,
+  text: string,
+  interactive?: InteractiveSpec,
+): Promise<{ channel: string; ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${tg.token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(telegramBody(chatId, text, interactive)),
+    })
+    if (!res.ok) {
+      const msg = (await res.text()).slice(0, 300)
+      console.error('Telegram send failed', res.status, msg)
+      return { channel: `telegram:${chatId}`, ok: false, error: `${res.status}: ${msg}` }
+    }
+    return { channel: `telegram:${chatId}`, ok: true }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error('Telegram fetch error', err)
+    return { channel: `telegram:${chatId}`, ok: false, error: msg }
+  }
+}
 
 export function makeSenders(cfg: BotConfig): Pick<BotDeps, 'sendWhatsApp' | 'sendTelegram' | 'typingWhatsApp' | 'typingTelegram'> {
   return {
@@ -388,41 +566,30 @@ export function makeSenders(cfg: BotConfig): Pick<BotDeps, 'sendWhatsApp' | 'sen
       })
     },
     async sendWhatsApp(to, text) {
-      const wa = cfg.whatsapp
-      if (!wa) return
-      try {
-        const res = await fetch(`https://graph.facebook.com/${wa.apiVersion}/${wa.phoneId}/messages`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${wa.token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text.slice(0, 4000) } }),
-        })
-        const body = await res.text()
-        botDiagnostics.lastOutgoing = {
-          at: new Date().toISOString(),
-          to,
-          status: res.status,
-          ok: res.ok,
-          response: body.slice(0, 500),
-        }
-        if (!res.ok) console.error('WhatsApp send failed', res.status, body.slice(0, 300))
-      } catch (err: any) {
-        botDiagnostics.lastOutgoing = {
-          at: new Date().toISOString(),
-          to,
-          error: err.message,
-        }
-        console.error('WhatsApp fetch error', err)
-      }
+      if (cfg.whatsapp) await deliverWhatsApp(cfg.whatsapp, to, text)
     },
     async sendTelegram(chatId, text) {
-      const tg = cfg.telegram
-      if (!tg) return
-      const res = await fetch(`https://api.telegram.org/bot${tg.token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000) }),
-      })
-      if (!res.ok) console.error('Telegram send failed', res.status, (await res.text()).slice(0, 300))
+      if (cfg.telegram) await deliverTelegram(cfg.telegram, chatId, text)
     },
   }
+}
+
+/** Broadcast a proactive reminder (with optional interactive list/buttons) to all allowlisted recipients. */
+export async function sendBroadcast(
+  cfg: BotConfig,
+  msg: ReminderMessage | string,
+): Promise<Array<{ channel: string; ok: boolean; error?: string }>> {
+  const payload = typeof msg === 'string' ? { text: msg } : msg
+  const deliveries: Array<{ channel: string; ok: boolean; error?: string }> = []
+  if (cfg.telegram) {
+    for (const chatId of cfg.telegram.allowed) {
+      deliveries.push(await deliverTelegram(cfg.telegram, chatId, payload.text, payload.interactive))
+    }
+  }
+  if (cfg.whatsapp) {
+    for (const to of cfg.whatsapp.allowed) {
+      deliveries.push(await deliverWhatsApp(cfg.whatsapp, to, payload.text, payload.interactive))
+    }
+  }
+  return deliveries
 }

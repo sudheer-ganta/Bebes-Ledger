@@ -204,6 +204,7 @@ const BotMemorySchema = new Schema(
     morning: { type: Schema.Types.Mixed, default: { count: 0, at: 0 } },
     history: { type: Schema.Types.Mixed, default: [] }, // last few chat turns, for Gemini
     ai: { type: Schema.Types.Mixed, default: null }, // { day, count } Gemini replies today
+    reminders: { type: Schema.Types.Mixed, default: {} }, // { date, sent } daily reminder dedup
   },
   opts,
 )

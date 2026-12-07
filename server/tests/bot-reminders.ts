@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import * as A from '../../client/src/lib/actions'
+import { hydrate } from '../../client/src/lib/hydrate'
+import type { AppState } from '../../client/src/types'
+import {
+  applyInteractiveSelection, buildReminder, buildReminderMessage, dueReminderKinds, parseReminderKind,
+  runRemindersTick, type ReminderMessage, type ReminderState,
+} from '../src/bot/reminders'
+
+process.env.TZ = 'Asia/Kolkata'
+
+const at = (h: number, m = 0) => new Date(2026, 11, 8, h, m, 0) // Tue, 8 Dec 2026
+
+function freshState(): AppState {
+  const base = hydrate(null)
+  return { ...base, targets: { ...base.targets, waterMl: 2000, minWaterMl: 2000 } }
+}
+
+// 1. Schedule windows
+assert.deepEqual(dueReminderKinds(at(7, 0)), ['morning'])
+assert.deepEqual(dueReminderKinds(at(8, 15)), ['water:08'])
+assert.deepEqual(dueReminderKinds(at(11, 5)), ['water:11', 'meal:breakfast'])
+assert.deepEqual(dueReminderKinds(at(13, 10)), ['water:13', 'meal:lunch'])
+assert.deepEqual(dueReminderKinds(at(16, 0)), ['water:16', 'meal:snack'])
+assert.deepEqual(dueReminderKinds(at(20, 0)), ['water:20', 'evening'])
+assert.deepEqual(dueReminderKinds(at(21, 0)), ['water:21', 'meal:dinner'])
+assert.deepEqual(dueReminderKinds(at(22, 0)), ['water:22'])
+assert.deepEqual(dueReminderKinds(at(23, 30)), ['night'])
+assert.deepEqual(dueReminderKinds(at(23, 10)), [])
+
+// 2. Water reminder includes 3 quick-reply buttons and stops once 2 L reached
+let state = freshState()
+const waterMsg = buildReminderMessage('water:10', state, at(10, 0))
+assert.ok(waterMsg)
+assert.match(waterMsg.text, /2 L/)
+assert.equal(waterMsg.interactive?.kind, 'buttons')
+assert.equal(waterMsg.interactive.buttons.length, 3)
+assert.ok(waterMsg.interactive.buttons.every((b) => b.title.length <= 20))
+state = A.addWater('2026-12-08', 2000)(state)
+assert.equal(buildReminder('water:10', state, at(10, 0)), null)
+
+// 3. Meal reminders include interactive list options (<= 24 char titles, <= 10 rows) and skip when logged
+state = freshState()
+const bfMsg = buildReminderMessage('meal:breakfast', state, at(11, 0))
+assert.ok(bfMsg)
+assert.match(bfMsg.text, /breakfast/i)
+assert.equal(bfMsg.interactive?.kind, 'list')
+assert.ok(bfMsg.interactive.rows.length <= 10)
+assert.ok(bfMsg.interactive.rows.some((r) => r.id === 'meal:breakfast:custom'))
+assert.ok(bfMsg.interactive.rows.every((r) => r.title.length <= 24))
+
+// Selecting a preset meal logs it and suppresses subsequent breakfast reminder
+const sel1 = applyInteractiveSelection('meal:breakfast:eggs3', state, at(11, 5))
+assert.equal(sel1.changed, true)
+assert.match(sel1.reply, /3 boiled eggs/)
+assert.match(sel1.reply, /\+18g protein/)
+state = sel1.state
+assert.equal(buildReminder('meal:breakfast', state, at(11, 10)), null)
+
+// Selecting "custom" prompts without mutating
+const selCustom = applyInteractiveSelection('meal:lunch:custom', state, at(13, 5))
+assert.equal(selCustom.changed, false)
+assert.match(selCustom.reply, /Tell me what you had for lunch/i)
+
+// Selecting "skip" acknowledges without adding a fake meal
+const selSkip = applyInteractiveSelection('meal:snack:skip', state, at(16, 5))
+assert.equal(selSkip.changed, false)
+assert.match(selSkip.reply, /skipped snacks/i)
+
+// Water button tap logs 500 ml
+const selWater = applyInteractiveSelection('water:500', state, at(10, 5))
+assert.equal(selWater.changed, true)
+assert.match(selWater.reply, /\+500 mL/)
+state = selWater.state
+
+// 4. Morning kickoff & Nightly summary content
+const morningMsg = buildReminderMessage('morning', freshState(), at(7, 0))
+assert.ok(morningMsg)
+assert.match(morningMsg.text, /Good morning/)
+assert.match(morningMsg.text, /Biceps/) // Tue, 8 Dec 2026
+assert.match(morningMsg.text, /2 L/)
+assert.equal(morningMsg.interactive?.kind, 'buttons')
+
+const nightMsg = buildReminderMessage('night', state, at(23, 30))
+assert.ok(nightMsg)
+assert.match(nightMsg.text, /Daily Summary/)
+assert.match(nightMsg.text, /Meals logged: 1/)
+assert.match(nightMsg.text, /Tomorrow/)
+assert.equal(nightMsg.interactive, undefined)
+
+// 5. Dedup via runRemindersTick
+let mem: ReminderState | null = null
+const sentLog: ReminderMessage[] = []
+const makeDeps = (now: Date) => ({
+  load: async () => state as unknown as Record<string, unknown>,
+  loadReminderState: async () => mem,
+  saveReminderState: async (r: ReminderState) => { mem = r },
+  send: async (msg: ReminderMessage) => { sentLog.push(msg); return [{ channel: 'telegram:1', ok: true }] },
+  now: () => now,
+})
+
+const r1 = await runRemindersTick(makeDeps(at(16, 5)))
+assert.deepEqual(r1.sent.map((x) => x.kind), ['water:16', 'meal:snack'])
+assert.equal(r1.sent[0].interactive?.kind, 'buttons')
+assert.equal(r1.sent[1].interactive?.kind, 'list')
+const r2 = await runRemindersTick(makeDeps(at(16, 20)))
+assert.equal(r2.sent.length, 0)
+assert.deepEqual(r2.skipped.map((x) => x.reason), ['already-sent', 'already-sent'])
+
+// 6. Shorthand parser
+assert.equal(parseReminderKind('breakfast', at(11, 0)), 'meal:breakfast')
+assert.equal(parseReminderKind('water', at(14, 0)), 'water:14')
+assert.equal(parseReminderKind('night', at(23, 30)), 'night')
+assert.equal(parseReminderKind('bogus', at(10, 0)), null)
+
+console.log('bot-reminders: all assertions passed')
