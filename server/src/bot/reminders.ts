@@ -14,6 +14,7 @@ export type MealReminderSlot = 'breakfast' | 'lunch' | 'snack' | 'dinner'
 export type ReminderKind =
   | 'morning'
   | 'evening'
+  | 'seeds'
   | 'night'
   | `water:${string}`
   | `steps:${string}`
@@ -186,6 +187,9 @@ export function dueReminderKinds(now: Date): ReminderKind[] {
 
   // 8:00 PM — evening all-things check-in (window: 20:00–20:45)
   if (h === 20 && m <= 45) due.push('evening')
+
+  // 10:00 PM — soak seeds & nuts for tomorrow morning (window: 22:00–22:45)
+  if (h === 22 && m <= 45) due.push('seeds')
 
   // 11:30 PM — daily summary (window: 23:25–23:59)
   if (h === 23 && m >= 25) due.push('night')
@@ -499,8 +503,29 @@ function buildNight(s: AppState, now: Date): ReminderMessage {
   }
 
   lines.push('')
+  if (!log.habits?.seeds) {
+    lines.push(`🌱 Before bed: don't forget to soak your seeds & nuts for tomorrow morning!`)
+  }
   lines.push(`☀️ Tomorrow (${tomorrowDateStr}): ${tomorrowFocus}. Good night! 🛌`)
   return { text: lines.join('\n') }
+}
+
+function buildSeeds(s: AppState, now: Date, ignoreCondition = false): ReminderMessage | null {
+  const name = userName(s)
+  const today = toISO(now)
+  const log = getDayLog(s, today)
+  if (!ignoreCondition && log.habits?.seeds) return null
+
+  return {
+    text: [
+      `🌱 10 PM reminder, ${name} — soak your seeds & nuts for tomorrow!`,
+      `Put chia / flax / pumpkin / sunflower seeds or almonds & raisins in water before bed.`,
+    ].join('\n'),
+    interactive: {
+      kind: 'buttons',
+      buttons: [{ id: 'cmd:seeds', title: 'Seeds Soaked ✅' }],
+    },
+  }
 }
 
 export function buildReminderMessage(
@@ -511,6 +536,7 @@ export function buildReminderMessage(
 ): ReminderMessage | null {
   if (kind === 'morning') return buildMorning(state, now)
   if (kind === 'evening') return buildEvening(state, now, ignoreCondition)
+  if (kind === 'seeds') return buildSeeds(state, now, ignoreCondition)
   if (kind === 'night') return buildNight(state, now)
   if (kind.startsWith('water:')) return buildWater(state, now, ignoreCondition)
   if (kind.startsWith('steps:')) return buildSteps(state, now, ignoreCondition)
@@ -666,6 +692,14 @@ export function applyInteractiveSelection(
     const next = A.toggleHabit(today, 'gym')(state)
     return { state: next, reply: `🏋️ Gym session ticked for today! Magnificent work, ${name}.`, changed: true }
   }
+  if (actionId === 'cmd:seeds') {
+    const log = getDayLog(state, today)
+    if (log.habits?.seeds) {
+      return { state, reply: `🌱 Seeds are already marked soaked for tonight, ${name}!`, changed: false }
+    }
+    const next = A.toggleHabit(today, 'seeds')(state)
+    return { state: next, reply: `🌱 Seeds soaked & noted for tomorrow morning, ${name}!`, changed: true }
+  }
 
   return { state, reply: `Didn't recognize that tap, ${name}. Send "help" to see commands.`, changed: false }
 }
@@ -673,7 +707,7 @@ export function applyInteractiveSelection(
 /** Normalize shorthand force flags like "water", "breakfast", "lunch", "snack", "dinner" to a ReminderKind. */
 export function parseReminderKind(raw: string, now = new Date()): ReminderKind | null {
   const k = raw.trim().toLowerCase()
-  if (k === 'morning' || k === 'evening' || k === 'night') return k
+  if (k === 'morning' || k === 'evening' || k === 'seeds' || k === 'night') return k
   if (k === 'water') return `water:${pad2(now.getHours())}`
   if (k.startsWith('water:')) return k as ReminderKind
   if (k === 'steps' || k === 'step') return `steps:${pad2(now.getHours())}`

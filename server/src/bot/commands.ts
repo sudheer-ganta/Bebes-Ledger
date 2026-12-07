@@ -948,6 +948,14 @@ function handle(state: AppState, input: string, now: Date): BotResult {
     )
   }
 
+  if (/^(?:soaked?\s+seeds?|seeds?\s+(?:soaked?|done))\b/.test(lower)) {
+    if (state.dayLogs[today]?.habits?.seeds) {
+      return noChange(`🌱 Seeds are already marked soaked for tonight, ${name}!`)
+    }
+    const next = A.toggleHabit(today, 'seeds')(state)
+    return done(next, `🌱 Seeds soaked & noted for tomorrow morning, ${name}!`)
+  }
+
   if (['quests', 'quest', 'sidequests', 'sidequest'].includes(cmd) || /\b(?:side\s*quests?|sidequests?|my quests)\b/.test(lower)) {
     const st = questStats(state, today)
     const isWeekend = now.getDay() === 0 || now.getDay() === 6

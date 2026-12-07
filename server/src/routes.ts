@@ -101,6 +101,7 @@ api.get('/reminders/preview', wrap(async (req, res) => {
     'meal:snack',
     'meal:dinner',
     'evening',
+    'seeds',
     'night',
   ]
   const previews = Object.fromEntries(kinds.map((k) => [k, buildReminderMessage(k, state, now, true)]))

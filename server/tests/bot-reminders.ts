@@ -24,7 +24,7 @@ assert.deepEqual(dueReminderKinds(at(13, 10)), ['water:13', 'steps:13', 'meal:lu
 assert.deepEqual(dueReminderKinds(at(16, 0)), ['water:16', 'steps:16', 'meal:snack'])
 assert.deepEqual(dueReminderKinds(at(20, 0)), ['water:20', 'steps:20', 'evening'])
 assert.deepEqual(dueReminderKinds(at(21, 0)), ['water:21', 'steps:21', 'meal:dinner'])
-assert.deepEqual(dueReminderKinds(at(22, 0)), ['water:22', 'steps:22'])
+assert.deepEqual(dueReminderKinds(at(22, 0)), ['water:22', 'steps:22', 'seeds'])
 assert.deepEqual(dueReminderKinds(at(23, 30)), ['night'])
 assert.deepEqual(dueReminderKinds(at(23, 10)), [])
 
@@ -145,5 +145,20 @@ bState = A.addExpense({ date: '2026-12-09', amount: 1500, title: 'Big outing', c
 const recBanner = buildBudgetBanner(bState, new Date(2026, 11, 9, 18, 0, 0))
 assert.match(recBanner, /STILL NOT RECOVERED/)
 assert.match(recBanner, /from next week/)
+
+// 8. Nightly seeds reminder (10 PM + 11:30 PM fallback) and 1-tap completion
+let seedState = freshState()
+const seedsMsg = buildReminderMessage('seeds', seedState, at(22, 0))
+assert.ok(seedsMsg)
+assert.match(seedsMsg.text, /soak your seeds/i)
+assert.equal(seedsMsg.interactive?.kind, 'buttons')
+assert.match(buildReminder('night', seedState, at(23, 30)) ?? '', /soak your seeds/i)
+
+const seedTap = applyInteractiveSelection('cmd:seeds', seedState, at(22, 5))
+assert.equal(seedTap.changed, true)
+assert.match(seedTap.reply, /Seeds soaked/)
+seedState = seedTap.state
+assert.equal(buildReminderMessage('seeds', seedState, at(22, 10)), null)
+assert.doesNotMatch(buildReminder('night', seedState, at(23, 30)) ?? '', /soak your seeds/i)
 
 console.log('bot-reminders: all assertions passed')
