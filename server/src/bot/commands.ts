@@ -119,12 +119,14 @@ export interface BotMemory {
 /** A question that wants judgement, not a number from the books. */
 export function isAdvice(input: string): boolean {
   const t = input.toLowerCase().replace(/\s+/g, ' ')
+  if (/\bside\s*quests?\b/.test(t)) return false
   return /\b(should (i|we)|shall (i|we)|do you think|what do you think|your (opinion|advice|suggestion)|is it (better|worth|ok|okay|good|fine|smart|wise)|better to|worth it|recommend|suggest\w*|advice|advise|which (one|is better|should)|or should|or just|or only|instead of|help me (decide|plan|choose|budget)|plan my|how (many|much) .*\b(need|should|buy|get|enough|last)\b|is \d+ enough|will (it|that|this) (last|be enough)|(be|is|are) enough|enough (till|until|for|to last)|last (me )?(till|until))\b/.test(t)
 }
 
 /** Asks for something made up for you, an explanation, or pushback on the last answer. */
 export function isOpenEnded(input: string): boolean {
   const t = input.toLowerCase().replace(/\s+/g, ' ').trim()
+  if (/\bside\s*quests?\b/.test(t)) return false
   if (/^(teach|intents|unknowns|help|menu|tasks|today|week|month|gym|meals|groceries|savings|quests?)\b/.test(t) && t.split(' ').length <= 2) return false
   return /\b(give me|suggest\w*|recommend\w*|routine|schedule|recipe|recipes|ideas?|tips?|plan (my|for|a|the)|make (me )?(a|an|my)|create|design|how (to|do i|can i|should i|do you)|explain|why|motivat\w*|inspire|teach me|tell me (about|how|why|something|a)|what (should|can|could|do) (i|we) (eat|cook|make|do|have|buy)|what to (eat|cook|make|do)|i said|i meant|i asked|not what i|that'?s (wrong|not)|thats (wrong|not)|you('re| are) wrong|wrong answer|not that|no,? i (said|meant|asked|want)|instead|again but|try again|other options?|something else|anything else|more options?)\b/.test(t)
 }
@@ -338,6 +340,11 @@ export function factsFor(s: AppState, now: Date): string {
     (() => { const p = s.tasks.filter((t) => !t.done && /^repay\b/i.test(t.title)).map((t) => t.title); return p.length ? `Borrowed from people (part of the debt): ${p.join('; ')}` : '' })(),
     (() => { const w = walletLeft(s); return w ? `Cash in hand: ${fmt(w.left)}${fv.pending ? ` for ${fv.cycle.daysToPayday} days until salary (about ${fmt(Math.max(0, w.left) / Math.max(1, fv.cycle.daysToPayday))}/day)` : ''}` : 'Cash in hand: not told' })(),
     `Open tasks: ${open.length ? open.map((t, i) => `${i + 1}. ${t.title}`).join('; ') : 'none'}`,
+    (() => {
+      const qs = questStats(s, today)
+      const rec = pickRecommendedQuest(s, today, now.getDay() === 0 || now.getDay() === 6)
+      return `Side Quests: ${qs.doneCount}/${qs.total} done${rec ? ` · Next budget-fit quest: #${rec.quest.number} ${rec.quest.title} (${rec.budget.reason})` : ''}`
+    })(),
   ].filter(Boolean).join('\n')
 }
 
@@ -913,9 +920,9 @@ function handle(state: AppState, input: string, now: Date): BotResult {
     ].join('\n'))
   }
 
-  // ---- 30 Side Quests: "quests", "quest done 9", "5am" ----
-  const qDoneMatch = lower.match(/^(?:quest\s+done|done\s+quest|finish(?:ed)?\s+quest|side\s*quest\s+done)\s+#?(\d{1,2})\b/) ??
-    lower.match(/^(?:side\s*quest|quest)\s+#?(\d{1,2})\s+(?:done|completed|complete)\b/)
+  // ---- 30 Side Quests: "quests", "which side quest...", "quest done 9", "5am" ----
+  const qDoneMatch = lower.match(/\b(?:quest\s+done|done\s+(?:side\s*)?quest|finish(?:ed)?\s+(?:side\s*)?quest|complet(?:ed|e)\s+(?:side\s*)?quest|side\s*quest\s+done)\s+#?(\d{1,2})\b/) ??
+    lower.match(/\b(?:side\s*quest|quest)\s+#?(\d{1,2})\s+(?:done|completed|complete)\b/)
   if (qDoneMatch) {
     const numId = Number(qDoneMatch[1])
     const q = SIDE_QUESTS.find((x) => x.number === numId)
@@ -941,7 +948,7 @@ function handle(state: AppState, input: string, now: Date): BotResult {
     )
   }
 
-  if (['quests', 'quest', 'sidequests', 'sidequest'].includes(cmd) || /^(?:side\s*quests?|my quests)\b/.test(lower)) {
+  if (['quests', 'quest', 'sidequests', 'sidequest'].includes(cmd) || /\b(?:side\s*quests?|sidequests?|my quests)\b/.test(lower)) {
     const st = questStats(state, today)
     const isWeekend = now.getDay() === 0 || now.getDay() === 6
     const rec = pickRecommendedQuest(state, today, isWeekend)

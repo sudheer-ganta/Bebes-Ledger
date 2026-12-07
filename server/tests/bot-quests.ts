@@ -31,10 +31,15 @@ assert.ok(wkndRec)
 assert.ok(wkndRec.quest.estCost > 0)
 assert.equal(wkndRec.budget.fitsNow, true)
 
-// 3. Bot commands: "quests", "quest done 9", "5am"
+// 3. Bot commands: "quests", natural phrasing ("which side quest u choose this week"), "quest done 9", "5am"
 r = runCommand(state, 'quests', dec12)
 assert.match(r.reply, /0 \/ 30 done/)
 assert.equal(r.changed, false)
+
+const rNat = runCommand(state, 'which side quest u choose this week', dec12)
+assert.match(rNat.reply, /30 Side Quests/)
+assert.match(rNat.reply, /Best next quest: #\d+/)
+assert.equal(Boolean(rNat.unsure), false)
 
 r = runCommand(state, 'quest done 9', dec12)
 assert.equal(r.changed, true)
