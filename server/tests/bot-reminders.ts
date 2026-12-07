@@ -18,13 +18,13 @@ function freshState(): AppState {
 
 // 1. Schedule windows
 assert.deepEqual(dueReminderKinds(at(7, 0)), ['morning'])
-assert.deepEqual(dueReminderKinds(at(8, 15)), ['water:08'])
-assert.deepEqual(dueReminderKinds(at(11, 5)), ['water:11', 'meal:breakfast'])
-assert.deepEqual(dueReminderKinds(at(13, 10)), ['water:13', 'meal:lunch'])
-assert.deepEqual(dueReminderKinds(at(16, 0)), ['water:16', 'meal:snack'])
-assert.deepEqual(dueReminderKinds(at(20, 0)), ['water:20', 'evening'])
-assert.deepEqual(dueReminderKinds(at(21, 0)), ['water:21', 'meal:dinner'])
-assert.deepEqual(dueReminderKinds(at(22, 0)), ['water:22'])
+assert.deepEqual(dueReminderKinds(at(8, 15)), ['water:08', 'steps:08'])
+assert.deepEqual(dueReminderKinds(at(11, 5)), ['water:11', 'steps:11', 'meal:breakfast'])
+assert.deepEqual(dueReminderKinds(at(13, 10)), ['water:13', 'steps:13', 'meal:lunch'])
+assert.deepEqual(dueReminderKinds(at(16, 0)), ['water:16', 'steps:16', 'meal:snack'])
+assert.deepEqual(dueReminderKinds(at(20, 0)), ['water:20', 'steps:20', 'evening'])
+assert.deepEqual(dueReminderKinds(at(21, 0)), ['water:21', 'steps:21', 'meal:dinner'])
+assert.deepEqual(dueReminderKinds(at(22, 0)), ['water:22', 'steps:22'])
 assert.deepEqual(dueReminderKinds(at(23, 30)), ['night'])
 assert.deepEqual(dueReminderKinds(at(23, 10)), [])
 
@@ -100,16 +100,35 @@ const makeDeps = (now: Date) => ({
 })
 
 const r1 = await runRemindersTick(makeDeps(at(16, 5)))
-assert.deepEqual(r1.sent.map((x) => x.kind), ['water:16', 'meal:snack'])
+assert.deepEqual(r1.sent.map((x) => x.kind), ['water:16', 'steps:16', 'meal:snack'])
 assert.equal(r1.sent[0].interactive?.kind, 'buttons')
 assert.equal(r1.sent[1].interactive?.kind, 'list')
+assert.equal(r1.sent[2].interactive?.kind, 'list')
 const r2 = await runRemindersTick(makeDeps(at(16, 20)))
 assert.equal(r2.sent.length, 0)
-assert.deepEqual(r2.skipped.map((x) => x.reason), ['already-sent', 'already-sent'])
+assert.deepEqual(r2.skipped.map((x) => x.reason), ['already-sent', 'already-sent', 'already-sent'])
+
+// 5b. Steps hourly menu (6 options <= 24 char titles, stops once 9,500 hit)
+let sState = freshState()
+const stepsMsg = buildReminderMessage('steps:10', sState, at(10, 0))
+assert.ok(stepsMsg)
+assert.equal(stepsMsg.interactive?.kind, 'list')
+assert.ok(stepsMsg.interactive.rows.length >= 5 && stepsMsg.interactive.rows.length <= 10)
+assert.ok(stepsMsg.interactive.rows.every((r) => r.title.length <= 24))
+const stepTap = applyInteractiveSelection('steps:2000', sState, at(10, 5))
+assert.equal(stepTap.changed, true)
+assert.match(stepTap.reply, /\+2,000 steps logged/)
+sState = stepTap.state
+const stepCustom = applyInteractiveSelection('steps:custom', sState, at(10, 6))
+assert.equal(stepCustom.changed, false)
+assert.match(stepCustom.reply, /steps set/)
+sState = A.addSteps('2026-12-08', 7500)(sState)
+assert.equal(buildReminder('steps:11', sState, at(11, 0)), null)
 
 // 6. Shorthand parser
 assert.equal(parseReminderKind('breakfast', at(11, 0)), 'meal:breakfast')
 assert.equal(parseReminderKind('water', at(14, 0)), 'water:14')
+assert.equal(parseReminderKind('steps', at(14, 0)), 'steps:14')
 assert.equal(parseReminderKind('night', at(23, 30)), 'night')
 assert.equal(parseReminderKind('bogus', at(10, 0)), null)
 

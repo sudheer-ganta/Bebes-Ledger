@@ -92,7 +92,17 @@ api.get('/reminders/preview', wrap(async (req, res) => {
     if (!kind) return res.status(400).json({ error: `Unknown reminder kind: ${rawKind}` })
     return res.json({ kind, message: buildReminderMessage(kind, state, now, true) })
   }
-  const kinds: ReminderKind[] = ['morning', `water:${String(now.getHours()).padStart(2, '0')}`, 'meal:breakfast', 'meal:lunch', 'meal:snack', 'meal:dinner', 'evening', 'night']
+  const kinds: ReminderKind[] = [
+    'morning',
+    `water:${String(now.getHours()).padStart(2, '0')}`,
+    `steps:${String(now.getHours()).padStart(2, '0')}`,
+    'meal:breakfast',
+    'meal:lunch',
+    'meal:snack',
+    'meal:dinner',
+    'evening',
+    'night',
+  ]
   const previews = Object.fromEntries(kinds.map((k) => [k, buildReminderMessage(k, state, now, true)]))
   res.json({ previews })
 }))

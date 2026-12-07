@@ -16,6 +16,7 @@ export type ReminderKind =
   | 'evening'
   | 'night'
   | `water:${string}`
+  | `steps:${string}`
   | `meal:${MealReminderSlot}`
 
 export interface ReminderState {
@@ -140,6 +141,14 @@ const WATER_NUDGES = [
   '💧 Drink up! Your muscles need that water.',
 ]
 
+const STEP_NUDGES = [
+  '🚶 Hourly step check — get up and move for 5 minutes!',
+  '🚶 Quick movement break! How many steps did you get this hour?',
+  '🚶 Time to stretch your legs — keep those steps climbing!',
+  '🚶 Step checkup — pick what you walked or log your 60m gym walk.',
+  '🚶 Keep moving toward your daily step goal!',
+]
+
 function pickByHour(arr: string[], now: Date, salt = 0): string {
   return arr[(now.getDate() + now.getHours() + salt) % arr.length]
 }
@@ -163,8 +172,11 @@ export function dueReminderKinds(now: Date): ReminderKind[] {
   // 7:00 AM — morning kickoff (window: 07:00–07:45)
   if (h === 7 && m <= 45) due.push('morning')
 
-  // Hourly water check-ins from 8 AM to 10 PM (window: HH:00–HH:45)
-  if (h >= 8 && h <= 22 && m <= 45) due.push(`water:${pad2(h)}`)
+  // Hourly water & step check-ins from 8 AM to 10 PM (window: HH:00–HH:45)
+  if (h >= 8 && h <= 22 && m <= 45) {
+    due.push(`water:${pad2(h)}`)
+    due.push(`steps:${pad2(h)}`)
+  }
 
   // Meal check-ins (only fire if not logged yet; window: HH:00–HH:45)
   if (h === 11 && m <= 45) due.push('meal:breakfast')
@@ -283,6 +295,46 @@ function buildWater(s: AppState, now: Date, ignoreCondition = false): ReminderMe
         { id: 'water:500', title: '+500 ml Bottle' },
         { id: 'water:1000', title: '+1 Litre' },
       ],
+    },
+  }
+}
+
+function buildSteps(s: AppState, now: Date, ignoreCondition = false): ReminderMessage | null {
+  const today = toISO(now)
+  const st = dayStats(s, today)
+  if (!ignoreCondition && st.steps >= st.stepTarget) return null
+
+  const log = getDayLog(s, today)
+  const leftSteps = Math.max(0, st.stepTarget - st.steps)
+  const hour = now.getHours()
+  const timeLabel = hour === 12 ? '12 PM' : hour > 12 ? `${hour - 12} PM` : `${hour} AM`
+  const expectedSteps = Math.round(st.stepTarget * Math.min(1, Math.max(0.07, (hour - 7) / 14)))
+  const behind = expectedSteps - st.steps
+  const statusLine =
+    leftSteps === 0
+      ? `You've hit ${num(st.stepTarget)} steps today ✅`
+      : behind > 800
+        ? `At ${num(st.steps)} / ${num(st.stepTarget)} — a bit behind for ${timeLabel} (${num(leftSteps)} to go).`
+        : `At ${num(st.steps)} / ${num(st.stepTarget)} — ${num(leftSteps)} steps to go.`
+
+  const rows: InteractiveOption[] = [
+    { id: 'steps:500', title: '+500 steps', description: '~5 min walk around PG / office' },
+    { id: 'steps:1000', title: '+1,000 steps', description: '~10 min brisk walk' },
+    { id: 'steps:2000', title: '+2,000 steps', description: '~20 min walk' },
+    { id: 'steps:3000', title: '+3,000 steps', description: '~30 min walk' },
+    ...(!log.habits?.walk
+      ? [{ id: 'cmd:walk', title: '60m Gym Walk (+5,500)', description: 'Ticks your 60-min round-trip walk' }]
+      : [{ id: 'steps:5000', title: '+5,000 steps', description: '~50 min long walk' }]),
+    { id: 'steps:custom', title: 'Custom (type steps)', description: 'Reply with phone count e.g. "steps set 6400"' },
+  ]
+
+  return {
+    text: `${pickByHour(STEP_NUDGES, now, 3)}\n${statusLine}`,
+    interactive: {
+      kind: 'list',
+      buttonLabel: 'Log steps',
+      sectionTitle: 'Quick step options',
+      rows,
     },
   }
 }
@@ -461,6 +513,7 @@ export function buildReminderMessage(
   if (kind === 'evening') return buildEvening(state, now, ignoreCondition)
   if (kind === 'night') return buildNight(state, now)
   if (kind.startsWith('water:')) return buildWater(state, now, ignoreCondition)
+  if (kind.startsWith('steps:')) return buildSteps(state, now, ignoreCondition)
   if (kind.startsWith('meal:')) {
     const slot = kind.slice('meal:'.length) as MealReminderSlot
     if (!(slot in MEAL_SLOT_CONFIG)) return null
@@ -528,6 +581,30 @@ export function applyInteractiveSelection(
         ? `Target reached (${litres(after.waterMl)} / ${litres(after.waterTarget)}) ✅ Dewy and triumphant!`
         : `${litres(before)} → ${litres(after.waterMl)} / ${litres(after.waterTarget)} (${litres(left)} to go).`
     return { state: next, reply: `💧 +${num(ml)} mL logged! ${status}`, changed: true }
+  }
+
+  if (actionId.startsWith('steps:')) {
+    const raw = actionId.slice('steps:'.length)
+    if (raw === 'custom') {
+      return {
+        state,
+        reply: `Reply with your steps (e.g. "steps 2500" to add, or "steps set 6400" for your phone total), ${name}!`,
+        changed: false,
+      }
+    }
+    const n = Number(raw)
+    if (!Number.isFinite(n) || n <= 0) {
+      return { state, reply: `That step count looked off, ${name}. Try "steps 1000".`, changed: false }
+    }
+    const before = dayStats(state, today).steps
+    const next = A.addSteps(today, n)(state)
+    const after = dayStats(next, today)
+    const left = Math.max(0, after.stepTarget - after.steps)
+    const status =
+      after.steps >= after.stepTarget
+        ? `Target reached (${num(after.steps)} / ${num(after.stepTarget)}) ✅`
+        : `${num(before)} → ${num(after.steps)} / ${num(after.stepTarget)} (${num(left)} to go).`
+    return { state: next, reply: `🚶 +${num(n)} steps logged! ${status}`, changed: true }
   }
 
   if (actionId.startsWith('meal:')) {
@@ -599,6 +676,8 @@ export function parseReminderKind(raw: string, now = new Date()): ReminderKind |
   if (k === 'morning' || k === 'evening' || k === 'night') return k
   if (k === 'water') return `water:${pad2(now.getHours())}`
   if (k.startsWith('water:')) return k as ReminderKind
+  if (k === 'steps' || k === 'step') return `steps:${pad2(now.getHours())}`
+  if (k.startsWith('steps:')) return k as ReminderKind
   if (k === 'breakfast' || k === 'lunch' || k === 'snack' || k === 'dinner') return `meal:${k}`
   if (k.startsWith('meal:') && k.slice(5) in MEAL_SLOT_CONFIG) return k as ReminderKind
   return null
