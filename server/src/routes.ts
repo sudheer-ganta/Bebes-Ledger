@@ -8,7 +8,7 @@ import {
   Sweep, Task, WorkoutLog, type AnyModel,
 } from './models.js'
 import { loadSnapshot, saveSnapshot, SnapshotZ, touchConfig } from './state.js'
-import { botDiagnostics, sendBroadcast } from './bot/webhooks.js'
+import { botDiagnostics, sendBroadcast, syncTelegramPin } from './bot/webhooks.js'
 import {
   buildReminderMessage, parseReminderKind, runRemindersTick, type ReminderKind, type ReminderState,
 } from './bot/reminders.js'
@@ -36,8 +36,34 @@ api.get('/bot-status', (_req, res) => {
   res.json(botDiagnostics)
 })
 
+export async function refreshTelegramPin(state?: AppState, now = new Date()) {
+  if (!bots.telegram) return
+  let targetState = state
+  if (!targetState) {
+    const raw = await loadSnapshot()
+    if (!raw) return
+    targetState = hydrate(raw as Partial<AppState>)
+  }
+  await syncTelegramPin(
+    bots,
+    targetState,
+    async () => {
+      const doc = await BotMemory.findOne({ key: 'reminders' }).lean<{ reminders?: ReminderState }>()
+      return doc?.reminders?.pinnedTelegram ?? {}
+    },
+    async (pinnedTelegram) => {
+      await BotMemory.updateOne(
+        { key: 'reminders' },
+        { $set: { 'reminders.pinnedTelegram': pinnedTelegram } },
+        { upsert: true },
+      )
+    },
+    now,
+  )
+}
+
 export async function triggerReminders(forceKind?: ReminderKind) {
-  return runRemindersTick(
+  const res = await runRemindersTick(
     {
       load: loadSnapshot,
       loadReminderState: async () => {
@@ -51,6 +77,8 @@ export async function triggerReminders(forceKind?: ReminderKind) {
     },
     forceKind,
   )
+  await refreshTelegramPin().catch(() => undefined)
+  return res
 }
 
 api.get('/reminders/preview', wrap(async (req, res) => {
@@ -97,6 +125,7 @@ api.put('/sync', wrap(async (req, res) => {
     return res.status(409).json({ error: 'Server has newer data', updatedAt: current.updatedAt })
   }
   await saveSnapshot(parsed.data)
+  void refreshTelegramPin(hydrate(parsed.data as unknown as Partial<AppState>)).catch(() => undefined)
   res.json({ ok: true, updatedAt: parsed.data.updatedAt })
 }))
 

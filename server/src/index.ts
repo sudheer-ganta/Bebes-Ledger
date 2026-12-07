@@ -11,7 +11,7 @@ import { botRouter, makeSenders } from './bot/webhooks.js'
 import type { BotMemory as BotMemoryState } from './bot/commands.js'
 import { BotMemory } from './models.js'
 import { makeMoiraAi } from './bot/moira-ai.js'
-import { api, triggerReminders } from './routes.js'
+import { api, refreshTelegramPin, triggerReminders } from './routes.js'
 
 const app = express()
 app.disable('x-powered-by')
@@ -43,6 +43,7 @@ if (bots.whatsapp || bots.telegram) {
     },
     ...(ai ? { askMoira: makeMoiraAi(ai), aiDailyLimit: ai.dailyLimit, geminiKey: ai.apiKey } : {}),
     ...makeSenders(bots),
+    onStateChanged: (state, now) => refreshTelegramPin(state, now),
     humanPause: true, // short "typing…" pause before each reply
   }))
   console.log(`Bots enabled: ${[bots.whatsapp && 'WhatsApp', bots.telegram && 'Telegram'].filter(Boolean).join(', ')}`)

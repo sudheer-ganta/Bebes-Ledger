@@ -5,7 +5,7 @@ import { hydrate } from '../../../client/src/lib/hydrate'
 import { toISO } from '../../../client/src/lib/date'
 import type { MoiraAi } from './moira-ai'
 import { emptyMemory, runCommand, type BotMemory } from './commands'
-import { applyInteractiveSelection, type InteractiveSpec, type ReminderMessage } from './reminders'
+import { applyInteractiveSelection, buildBudgetBanner, type InteractiveSpec, type ReminderMessage } from './reminders'
 
 export interface BotConfig {
   whatsapp?: { token: string; phoneId: string; verifyToken: string; appSecret: string; allowed: string[]; apiVersion: string }
@@ -33,6 +33,8 @@ export interface BotDeps {
   typingTelegram?: (chatId: string) => Promise<void>
   /** wait a little before replying so the typing dots are visible, like a person; off in tests */
   humanPause?: boolean
+  /** optional hook fired after bot changes and saves state (e.g. update pinned Telegram budget msg) */
+  onStateChanged?: (state: AppState, now: Date) => Promise<void>
 }
 
 /** Roughly how long a person takes to type the reply: 1–3.5 s, minus the time already spent thinking. */
@@ -101,6 +103,7 @@ export function handleText(text: string, deps: BotDeps): Promise<string> {
     if (result.changed) {
       try {
         await deps.save(result.state)
+        await deps.onStateChanged?.(result.state, now).catch((e) => console.error('bot: onStateChanged failed', e))
       } catch (e) {
         console.error('bot: save failed', e)
         return 'I understood that but could not save it. Please try again.'
@@ -125,6 +128,7 @@ export function handleAction(actionId: string, deps: BotDeps): Promise<string> {
     if (result.changed) {
       try {
         await deps.save(result.state)
+        await deps.onStateChanged?.(result.state, now).catch((e) => console.error('bot: onStateChanged failed', e))
       } catch (e) {
         console.error('bot: save failed', e)
         return 'I got that tap but could not save it. Please try again.'
@@ -592,4 +596,65 @@ export async function sendBroadcast(
     }
   }
   return deliveries
+}
+
+/**
+ * Keep one live pinned budget message at the top of each allowlisted Telegram chat.
+ * Edits the existing pinned message in place; if missing or expired, sends and pins a fresh one.
+ */
+export async function syncTelegramPin(
+  cfg: BotConfig,
+  state: AppState,
+  loadPins: () => Promise<Record<string, number>>,
+  savePins: (pins: Record<string, number>) => Promise<void>,
+  now = new Date(),
+): Promise<void> {
+  const tg = cfg.telegram
+  if (!tg) return
+  const text = buildBudgetBanner(state, now)
+  const pins = { ...(await loadPins()) }
+  let changed = false
+
+  for (const chatId of tg.allowed) {
+    const existingId = pins[chatId]
+    if (existingId) {
+      try {
+        const editRes = await fetch(`https://api.telegram.org/bot${tg.token}/editMessageText`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, message_id: existingId, text }),
+        })
+        if (editRes.ok) continue
+        const errBody = await editRes.text()
+        if (errBody.includes('message is not modified')) continue
+      } catch {
+        // fall through to re-send & re-pin
+      }
+    }
+
+    try {
+      const sendRes = await fetch(`https://api.telegram.org/bot${tg.token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text }),
+      })
+      if (!sendRes.ok) continue
+      const sent = (await sendRes.json()) as { ok?: boolean; result?: { message_id?: number } }
+      const msgId = sent.result?.message_id
+      if (!msgId) continue
+
+      await fetch(`https://api.telegram.org/bot${tg.token}/pinChatMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, message_id: msgId, disable_notification: true }),
+      }).catch(() => undefined)
+
+      pins[chatId] = msgId
+      changed = true
+    } catch (err) {
+      console.error('Telegram pin sync error', err)
+    }
+  }
+
+  if (changed) await savePins(pins)
 }

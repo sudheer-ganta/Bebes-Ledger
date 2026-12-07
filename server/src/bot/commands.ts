@@ -598,9 +598,15 @@ function limitLine(s: AppState, now: Date): string {
   const today = toISO(now)
   const fv = computeFinance(s, today)
   if (fv.pending) return brokeStatus(s, today)
+  if (fv.inRecovery) {
+    const dayMsg = fv.todayLeft < 0
+      ? `😱 Over by ${fmt(-fv.todayLeft)} today!`
+      : `✨ Left today: ${fmt(fv.todayLeft)}.`
+    return `${dayMsg}\n🔴 Week: ${fv.weekLeft < 0 ? `−${fmt(-fv.weekLeft)}` : fmt(fv.weekLeft)} · Still not recovered: ${fmt(fv.recoveryDeficit)} from next week (~${fv.recoveryDays}d)`
+  }
   return fv.todayLeft < 0
-    ? `😱 Over by ${fmt(-fv.todayLeft)}! You fussy little fucker, ${name}! Never let the bastards get you down.`
-    : `✨ Left today: ${fmt(fv.todayLeft)} · Weekend Fund: ${fmt(Math.max(0, fv.lifestyle.left))}`
+    ? `😱 Over by ${fmt(-fv.todayLeft)}! You fussy little fucker, ${name}! Never let the bastards get you down. (Week left: ${fmt(fv.weekLeft)})`
+    : `✨ Left today: ${fmt(fv.todayLeft)} · Week: ${fmt(fv.weekLeft)} · Weekend Fund: ${fmt(Math.max(0, fv.lifestyle.left))}`
 }
 
 /**

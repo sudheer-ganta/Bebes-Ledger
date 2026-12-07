@@ -3,6 +3,7 @@ import * as A from '../../../client/src/lib/actions'
 import { addDays, fmtDate, toISO } from '../../../client/src/lib/date'
 import { dayStats, getDayLog, splitKeyFor } from '../../../client/src/lib/day'
 import { DAY_FOCUS, DEFAULT_GYM_PLAN } from '../../../client/src/lib/defaults'
+import { computeFinance } from '../../../client/src/lib/finance'
 import { hydrate } from '../../../client/src/lib/hydrate'
 import { pickRecommendedQuest, questStats } from '../../../client/src/lib/quests'
 import { fmt, litres, num } from '../../../client/src/lib/util'
@@ -21,6 +22,8 @@ export interface ReminderState {
   date: string
   /** Keys like 'morning', 'water:09', 'meal:breakfast', 'evening', 'night' -> ISO timestamp */
   sent: Record<string, string>
+  /** Live auto-pinned Telegram budget message IDs by chatId */
+  pinnedTelegram?: Record<string, number>
 }
 
 export interface InteractiveOption {
@@ -471,6 +474,36 @@ export function buildReminder(kind: ReminderKind, state: AppState, now: Date, ig
   return buildReminderMessage(kind, state, now, ignoreCondition)?.text ?? null
 }
 
+/** Live pinned budget status text (Daily + Week + Next-Week Recovery) for Telegram pin/edit. */
+export function buildBudgetBanner(state: AppState, now = new Date()): string {
+  const today = toISO(now)
+  const dateStr = fmtDate(today, { weekday: 'short', day: 'numeric', month: 'short' })
+  const fv = computeFinance(state, today)
+  if (fv.pending) {
+    const spent = state.expenses.filter((e) => e.date === today).reduce((a, e) => a + e.amount, 0)
+    return [
+      `📌 Live Budget — ${dateStr}`,
+      `💸 Waiting for salary (${fv.cycle.daysToPayday}d until ${fmtDate(fv.cycle.nextPayday)})`,
+      `Spent today: ${fmt(spent)}`,
+    ].join('\n')
+  }
+  const dailyLine = fv.todayLeft < 0
+    ? `🟠 Daily: −${fmt(-fv.todayLeft)} over (limit ${fmt(fv.dailyLimit)})`
+    : `🟢 Daily: ${fmt(fv.todayLeft)} left / ${fmt(fv.dailyLimit)}`
+  const rolledNote = fv.rolledFromDaily >= 1 && !fv.inRecovery ? ` (+${fmt(fv.rolledFromDaily)} rolled in)` : ''
+  const weekLine = fv.weekLeft < 0
+    ? `🔴 Week: −${fmt(-fv.weekLeft)} over`
+    : `${fv.inRecovery ? '🟠' : '🟢'} Week: ${fmt(fv.weekLeft)} left${rolledNote}`
+  const lines = [`📌 Live Budget — ${dateStr}`, dailyLine, weekLine]
+  if (fv.inRecovery) {
+    lines.push(
+      `🔴 STILL NOT RECOVERED: ${fmt(fv.recoveryDeficit)} from next week (~${fv.recoveryDays}d${fv.recoveredOn ? `, by ${fmtDate(fv.recoveredOn)}` : ''})`,
+    )
+  }
+  lines.push(`💰 Pool left: ${fmt(fv.remaining)} (${fv.cycle.daysLeft}d to payday)`)
+  return lines.join('\n')
+}
+
 /** Handle a user tapping an interactive button or meal list row from WhatsApp / Telegram. */
 export function applyInteractiveSelection(
   actionId: string,
@@ -607,7 +640,9 @@ export async function runRemindersTick(deps: ReminderDeps, forceKind?: ReminderK
   const state = hydrate(raw as Partial<AppState>)
   const stored = await deps.loadReminderState()
   const mem: ReminderState =
-    stored && stored.date === today ? { date: today, sent: { ...stored.sent } } : emptyReminderState(today)
+    stored && stored.date === today
+      ? { date: today, sent: { ...stored.sent }, ...(stored.pinnedTelegram ? { pinnedTelegram: stored.pinnedTelegram } : {}) }
+      : { ...emptyReminderState(today), ...(stored?.pinnedTelegram ? { pinnedTelegram: stored.pinnedTelegram } : {}) }
 
   let memChanged = false
   for (const kind of kinds) {

@@ -3,8 +3,8 @@ import * as A from '../../client/src/lib/actions'
 import { hydrate } from '../../client/src/lib/hydrate'
 import type { AppState } from '../../client/src/types'
 import {
-  applyInteractiveSelection, buildReminder, buildReminderMessage, dueReminderKinds, parseReminderKind,
-  runRemindersTick, type ReminderMessage, type ReminderState,
+  applyInteractiveSelection, buildBudgetBanner, buildReminder, buildReminderMessage, dueReminderKinds,
+  parseReminderKind, runRemindersTick, type ReminderMessage, type ReminderState,
 } from '../src/bot/reminders'
 
 process.env.TZ = 'Asia/Kolkata'
@@ -112,5 +112,19 @@ assert.equal(parseReminderKind('breakfast', at(11, 0)), 'meal:breakfast')
 assert.equal(parseReminderKind('water', at(14, 0)), 'water:14')
 assert.equal(parseReminderKind('night', at(23, 30)), 'night')
 assert.equal(parseReminderKind('bogus', at(10, 0)), null)
+
+// 7. Live pinned budget banner (pre-salary, normal + rolled, recovery)
+const preBanner = buildBudgetBanner(freshState(), new Date(2026, 11, 7, 15, 0, 0))
+assert.match(preBanner, /Waiting for salary/)
+
+let bState = A.receiveSalary('2026-12-08', 25160, '2026-12-08')(freshState())
+const day2Banner = buildBudgetBanner(bState, new Date(2026, 11, 9, 10, 0, 0))
+assert.match(day2Banner, /🟢 Daily:/)
+assert.match(day2Banner, /rolled in/)
+
+bState = A.addExpense({ date: '2026-12-09', amount: 1500, title: 'Big outing', category: 'Rides' })(bState)
+const recBanner = buildBudgetBanner(bState, new Date(2026, 11, 9, 18, 0, 0))
+assert.match(recBanner, /STILL NOT RECOVERED/)
+assert.match(recBanner, /from next week/)
 
 console.log('bot-reminders: all assertions passed')
