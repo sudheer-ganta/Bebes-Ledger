@@ -19,10 +19,28 @@ const wrap =
   (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
     fn(req, res).catch(next)
 
-// ---------- health (no auth: lets the client detect the server) ----------
-api.get('/health', (_req, res) => {
-  res.json({ ok: true, db: mongoose.connection.readyState === 1 })
-})
+async function pingDb(timeoutMs = 1500): Promise<boolean> {
+  if (mongoose.connection.readyState !== 1) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Config.exists({ key: 'me' }).maxTimeMS(timeoutMs),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('DB ping timeout')), timeoutMs)
+      }),
+    ])
+    return true
+  } catch {
+    return false
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+// ---------- health (no auth: lets the client detect the server and keeps Atlas active) ----------
+api.get('/health', wrap(async (_req, res) => {
+  res.json({ ok: true, db: await pingDb() })
+}))
 
 // ---------- optional API key ----------
 api.use((req, res, next) => {
